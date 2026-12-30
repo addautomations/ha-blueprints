@@ -1,0 +1,299 @@
+blueprint:
+  name: Audio Multiroom Recovery
+  description: "**Version: v2026.12.2**\n\n\U0001F3B5 **Keep the music flowing — even
+    after a power outage.**\n\n- \U0001F50D **Smart detection** identifies LinkPlay
+    followers that are online but unavailable in Music Assistant.\n- \U0001F6E0️ **Automatic
+    recovery** releases affected speakers from stuck multiroom groups using native
+    LinkPlay unjoin.\n- \U0001F504 **Always-on monitoring** reacts to state and group
+    changes, with a periodic audit and configurable recovery delays.\n- \U0001F4BE
+    **Persistent memory** remembers follower roles and prevents repeated recovery
+    attempts across restarts.\n- \U0001F6E1️ **Playback protection** avoids interrupting
+    active music, group leaders and optional Voice Assist interactions.\n- ✅ **Recovery
+    verification** checks whether Music Assistant comes back online.\n- \U0001F514
+    **Custom notifications** report successful recovery or when manual attention is
+    needed.\n- \U0001F4E4 **Floorplan status** (optional) publishes retained MQTT
+    recovery progress and outcomes; successful recoveries expire automatically.\n\n⚙️
+    **Setup:** Select matching LinkPlay and Music Assistant players in the same order
+    and a dedicated input_text helper (max 255 characters). Reset its value to `v1:`
+    if changing the player order.\n\n\U0001F517 **GitHub repository:** [addautomations/ha-blueprints](https://github.com/addautomations/ha-blueprints)"
+  domain: automation
+  author: addautomations
+  homeassistant:
+    min_version: 2024.10.0
+  input:
+    linkplay_players:
+      name: LinkPlay players (ordered)
+      selector:
+        entity:
+          domain: media_player
+          integration: linkplay
+          multiple: true
+          reorder: true
+    music_assistant_players:
+      name: Music Assistant players (same order)
+      selector:
+        entity:
+          domain: media_player
+          integration: music_assistant
+          multiple: true
+          reorder: true
+    memory_entity:
+      name: Persistent recovery memory
+      selector:
+        entity:
+          domain: input_text
+    voice_automations:
+      name: Voice playback managers
+      default: []
+      selector:
+        entity:
+          domain: automation
+          multiple: true
+    voice_satellites:
+      name: Voice satellites
+      default: []
+      selector:
+        entity:
+          domain: assist_satellite
+          multiple: true
+    hold_seconds:
+      name: Minimum stable availability / outage (seconds)
+      default: 180
+      selector:
+        number:
+          min: 60
+          max: 1800
+          step: 30
+          mode: box
+          unit_of_measurement: s
+    timeout_seconds:
+      name: Music Assistant recovery timeout
+      default: 120
+      selector:
+        number:
+          min: 30
+          max: 600
+          step: 30
+          mode: box
+          unit_of_measurement: s
+    notification_actions:
+      name: Notification actions
+      description: Use alert_title, alert_message and alert_type (recovered or failed).
+      default: []
+      selector:
+        action: {}
+    floorplan_status:
+      name: Floorplan status
+      icon: mdi:view-dashboard-outline
+      collapsed: true
+      input:
+        status_topic:
+          name: MQTT status topic (optional)
+          description: Retained JSON status topic for the floorplan.
+          default: ''
+          selector:
+            text: {}
+        status_memory:
+          name: MQTT status sensor (optional)
+          description: Sensor subscribing to the status topic with count and items
+            attributes. Required for restart-safe status output.
+          default: ''
+          selector:
+            entity:
+              domain: sensor
+        recovered_display_seconds:
+          name: Recovered status display duration
+          default: 120
+          selector:
+            number:
+              min: 30
+              max: 1800
+              step: 30
+              mode: box
+              unit_of_measurement: s
+mode: single
+max_exceeded: silent
+triggers:
+- trigger: homeassistant
+  event: start
+- trigger: time_pattern
+  minutes: /1
+- trigger: state
+  entity_id: !input linkplay_players
+  attribute: source
+- trigger: state
+  entity_id: !input linkplay_players
+  attribute: group_members
+- trigger: state
+  entity_id: !input linkplay_players
+  to:
+- trigger: state
+  entity_id: !input music_assistant_players
+  to:
+variables:
+  lp: !input linkplay_players
+  ma: !input music_assistant_players
+  memory: !input memory_entity
+  guards: !input voice_automations
+  satellites: !input voice_satellites
+  hold: !input hold_seconds
+  timeout: !input timeout_seconds
+  status_topic: !input status_topic
+  status_memory: !input status_memory
+  recovered_display: !input recovered_display_seconds
+actions:
+- condition: template
+  value_template: '{{ lp | length > 0 and lp | length == ma | length and lp | unique
+    | list | length == lp | length and ma | unique | list | length == ma | length
+    and lp | length <= 100 and has_value(memory) }}'
+- variables:
+    raw: '{{ states(memory) }}'
+    scan: "{% set old = raw[3:] if raw.startswith('v1:') else '' %} {% set ns = namespace(flags='',
+      candidates=[]) %} {% for l in lp %}\n  {% set m = ma[loop.index0] %}\n  {% set
+      prior = old[loop.index0] | int(0) if loop.index0 < old|length else 0 %}\n  {%
+      set g = state_attr(l,'group_members') | default([], true) %}\n  {% set src =
+      state_attr(l,'source') %}\n  {% set follower = g|length > 1 and l in g and g[0]
+      != l and g[0] in lp and l in (state_attr(g[0],'group_members') | default([],
+      true)) %}\n  {% set f = prior % 2 %}\n  {% if has_value(l) %}\n    {% if src
+      == 'Follower' %}{% set f = 1 %}\n    {% elif src or (has_value(m) and g|length
+      <= 1) or (g|length > 1 and g[0] == l) %}{% set f = 0 %}\n    {% elif follower
+      and has_value(m) %}{% set f = 1 %}\n    {% endif %}\n  {% endif %}\n  {% set
+      a = 0 if has_value(m) else (prior // 2) %}\n  {% set ns.flags = ns.flags ~ (f
+      + 2*a) %}\n  {% if f and not a and follower and (not src or src == 'Follower')
+      and states(l) in ['idle','off','standby'] and states(m) in ['unknown','unavailable']
+      and as_timestamp(now()) - as_timestamp(states[l].last_changed, 0) >= hold and
+      states[m] is defined and states[m] is not none and as_timestamp(now()) - as_timestamp(states[m].last_changed,
+      0) >= hold %}\n    {% set ns.candidates = ns.candidates + [dict(index=loop.index0,lp=l,ma=m)]
+      %}\n  {% endif %}\n{% endfor %} {{ dict(flags=ns.flags,candidates=ns.candidates)
+      }}"
+    next_memory: '{{ ''v1:'' ~ scan.flags }}'
+- if:
+  - condition: template
+    value_template: '{{ states(memory) != next_memory }}'
+  then:
+  - action: input_text.set_value
+    target:
+      entity_id: !input memory_entity
+    data:
+      value: '{{ next_memory }}'
+- variables:
+    status_ready: '{{ status_topic | trim != '''' and status_memory != '''' and has_value(status_memory)
+      and state_attr(status_memory,''items'') is iterable and state_attr(status_memory,''items'')
+      is not string and state_attr(status_memory,''items'') is not mapping }}'
+    previous_status: '{{ state_attr(status_memory,''items'') if status_ready else
+      [] }}'
+    status_items: "{% set ns = namespace(items=[]) %} {% set ts = as_timestamp(now())
+      | int %} {% for item in previous_status %}\n  {% if item is mapping and item.get('entity')
+      in ma and item.get('linkplay_entity') == lp[ma.index(item.entity)] %}\n    {%
+      set status = item.get('status') %}\n    {% if status == 'recovered' and item.get('expires_at',0)|int(0)
+      > ts %}\n      {% set ns.items = ns.items + [item] %}\n    {% elif status in
+      ['recovering','failed'] %}\n      {% if has_value(item.entity) %}\n        {%
+      set ns.items = ns.items + [dict(item, status='recovered', detail='Music Assistant
+      disponibil', updated_at=ts, expires_at=ts + recovered_display|int(120))] %}\n
+      \     {% elif status == 'recovering' and item.get('deadline_at',0)|int(0) <=
+      ts %}\n        {% set ns.items = ns.items + [dict(item, status='failed', detail='Recuperare
+      neconfirmată – verificare necesară', updated_at=ts, expires_at=0)] %}\n      {%
+      else %}\n        {% set ns.items = ns.items + [item] %}\n      {% endif %}\n
+      \   {% endif %}\n  {% endif %}\n{% endfor %} {{ ns.items }}"
+- if:
+  - condition: template
+    value_template: '{{ status_ready and (previous_status != status_items or states(status_memory)|int(-1)
+      != status_items|length) }}'
+  then:
+  - action: mqtt.publish
+    continue_on_error: true
+    data:
+      topic: '{{ status_topic | trim }}'
+      retain: true
+      qos: 1
+      payload: '{{ dict(count=status_items|length, items=status_items) | to_json }}'
+- condition: template
+  value_template: '{{ scan.candidates | length > 0 }}'
+- variables:
+    candidate: '{{ scan.candidates[0] }}'
+    player_lp: '{{ candidate.lp }}'
+    player_ma: '{{ candidate.ma }}'
+    player_name: '{{ area_name(player_lp) or device_name(player_lp) or player_lp }}'
+- condition: template
+  value_template: "{% set group = state_attr(player_lp,'group_members') | default([],true)
+    %} {% set src = state_attr(player_lp,'source') %} {% set ns = namespace(safe=true,ma_online=false)
+    %} {% for e in lp %}\n  {% if states(e) not in ['idle','off','standby','unavailable','unknown']
+    %}{% set ns.safe = false %}{% endif %}\n{% endfor %} {% for e in ma %}\n  {% if
+    has_value(e) %}{% set ns.ma_online = true %}{% endif %}\n  {% if states(e) in
+    ['playing','buffering','paused','on'] %}{% set ns.safe = false %}{% endif %}\n{%
+    endfor %} {% for e in guards %}\n  {% if state_attr(e,'current') | int(0) > 0
+    %}{% set ns.safe = false %}{% endif %}\n{% endfor %} {% for e in satellites %}\n
+    \ {% if states(e) in ['listening','thinking','responding'] %}{% set ns.safe =
+    false %}{% endif %}\n{% endfor %} {% for e in group %}\n  {% if e not in lp or
+    states(e) not in ['idle','off','standby'] %}{% set ns.safe = false %}{% endif
+    %}\n{% endfor %} {{ ns.safe and ns.ma_online and not has_value(player_ma)\n   and
+    group | length > 1 and player_lp in group and group[0] != player_lp\n   and group[0]
+    in lp and player_lp in (state_attr(group[0],'group_members') | default([],true))\n
+    \  and (not src or src == 'Follower') }}"
+- variables:
+    attempted_flags: '{{ scan.flags[:candidate.index] ~ ''3'' ~ scan.flags[candidate.index+1:]
+      }}'
+- action: input_text.set_value
+  target:
+    entity_id: !input memory_entity
+  data:
+    value: '{{ ''v1:'' ~ attempted_flags }}'
+- variables:
+    recovery_started: '{{ as_timestamp(now()) | int }}'
+    recovering_items: "{{ (status_items | rejectattr('entity','eq',player_ma) | list)
+      +\n   [dict(entity=player_ma, linkplay_entity=player_lp, name=player_name,\n
+      \   status='recovering', detail='Reconectare Music Assistant', updated_at=recovery_started,\n
+      \   expires_at=0, deadline_at=recovery_started + timeout|int(120) + 30)] }}"
+- if:
+  - condition: template
+    value_template: '{{ status_ready }}'
+  then:
+  - action: mqtt.publish
+    continue_on_error: true
+    data:
+      topic: '{{ status_topic | trim }}'
+      retain: true
+      qos: 1
+      payload: '{{ dict(count=recovering_items|length, items=recovering_items) | to_json
+        }}'
+- action: media_player.unjoin
+  continue_on_error: true
+  target:
+    entity_id: '{{ player_lp }}'
+- wait_template: '{{ has_value(player_ma) }}'
+  timeout:
+    seconds: '{{ timeout | int }}'
+  continue_on_timeout: true
+- variables:
+    alert_type: '{{ ''recovered'' if has_value(player_ma) else ''failed'' }}'
+    alert_title: "{{ '\U0001F3B5 Audio · Back online' if alert_type == 'recovered'
+      else '⚠️ Audio · Recovery nereușit' }}"
+    alert_message: '{{ player_name }}: LinkPlay online, MA offline, follower rămas
+      în grup. {{ ''Am executat unjoin; Music Assistant este din nou disponibil.''
+      if alert_type == ''recovered'' else ''Am încercat unjoin, dar Music Assistant
+      nu a revenit. Verificare manuală necesară.'' }}'
+- variables:
+    recovery_finished: '{{ as_timestamp(now()) | int }}'
+    final_items: "{% set ns = namespace(items=[]) %} {% for item in status_items if
+      item.entity != player_ma %}\n  {% if item.status != 'recovered' or item.expires_at|int(0)
+      > recovery_finished %}\n    {% set ns.items = ns.items + [item] %}\n  {% endif
+      %}\n{% endfor %} {{ ns.items + [dict(entity=player_ma, linkplay_entity=player_lp,
+      name=player_name,\n   status=alert_type, detail='Music Assistant disponibil'
+      if alert_type == 'recovered' else 'Recuperare nereușită – verificare necesară',\n
+      \  updated_at=recovery_finished, expires_at=recovery_finished + recovered_display|int(120)
+      if alert_type == 'recovered' else 0,\n   deadline_at=0)] }}"
+- if:
+  - condition: template
+    value_template: '{{ status_ready }}'
+  then:
+  - action: mqtt.publish
+    continue_on_error: true
+    data:
+      topic: '{{ status_topic | trim }}'
+      retain: true
+      qos: 1
+      payload: '{{ dict(count=final_items|length, items=final_items) | to_json }}'
+- choose:
+  - conditions: '{{ alert_type == ''recovered'' }}'
+    sequence: !input notification_actions
+  default: !input notification_actions

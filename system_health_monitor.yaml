@@ -1,0 +1,741 @@
+blueprint:
+  name: System Health Monitor
+  description: "**Version: v2026.12.4**\n\n- \U0001F4E4 **Status output** (optional)
+    publishes active warnings to retained MQTT for a floorplan or system dashboard.
+    Select the receiving sensor to preserve warning duration across restarts.\n- \U0001F4BE
+    **Backup monitoring** follows the native backup schedule, remembers the next expected
+    backup in MQTT, and alerts on failures or missed deadlines.\n- \U0001F504 **Host
+    monitoring** detects server restarts.\n- \U0001F4BD **Disk usage** alerts when
+    storage exceeds a configurable limit.\n- \U0001F9E0 **RAM usage** alerts when
+    memory usage stays above the configured threshold.\n- \U0001F5A5️ **CPU usage**
+    alerts when processor usage stays above the configured threshold.\n- \U0001F4F1
+    **Additional device monitoring** (optional) accepts multiple CPU and RAM sensors,
+    identifies the correct device in notifications, and needs no extra configuration
+    when unused.\n- \U0001F321️ **Battery temperature** (optional) monitors selected
+    sensors with a configurable warning threshold.\n- \U0001F50C **UPS monitoring**
+    (optional) combines NUT events with status sensors for power outages, battery
+    warnings, communication and recovery notifications, including outage duration
+    and a configurable confirmation delay for power and communication transitions.
+    Requires MQTT status memory.\n- \U0001F4F4 **Unavailable sensor protection** warns
+    when a monitored entity becomes `unavailable` or `unknown` for longer than the
+    configured delay.\n- ✅ **Recovery notifications** report restored sensors and
+    resolved issues without repeating unchanged warnings.\n- \U0001F514 **Custom notifications**
+    include the affected device, metric, and alert details.\n\n\U0001F517 **GitHub
+    repository:** [addautomations/ha-blueprints](https://github.com/addautomations/ha-blueprints)\n\nUPS
+    communication recovery: COMMOK remains authoritative. If the monitor reconnects
+    without COMMOK, fresh valid UPS status reports can clear an old communication
+    warning after 10 minutes without a new communication event."
+  domain: automation
+  author: addautomations
+  homeassistant:
+    min_version: 2024.10.0
+  input:
+    backup:
+      name: Backup monitoring
+      icon: mdi:backup-restore
+      input:
+        backup_event:
+          name: Automatic backup event
+          description: Select the automatic-backup event entity. A backup-failed event
+            creates an alert.
+          selector:
+            entity:
+              domain:
+              - event
+              multiple: false
+              reorder: false
+        last_successful_backup:
+          name: Last successful automatic backup
+          description: Select the timestamp sensor containing the date and time of
+            the last successful automatic backup.
+          selector:
+            entity:
+              domain:
+              - sensor
+              device_class:
+              - timestamp
+              multiple: false
+              reorder: false
+        next_scheduled_backup:
+          name: Next scheduled automatic backup
+          description: Select the native next-backup timestamp. Schedule-aware monitoring
+            requires both MQTT status inputs below. Leave empty to use legacy maximum-age
+            monitoring.
+          default: ''
+          selector:
+            entity:
+              domain:
+              - sensor
+              device_class:
+              - timestamp
+              multiple: false
+              reorder: false
+        backup_manager_state:
+          name: Backup manager state
+          description: Select the native backup manager state to distinguish startup,
+            active backups and disabled scheduling.
+          default: ''
+          selector:
+            entity:
+              domain:
+              - sensor
+              multiple: false
+              reorder: false
+        backup_grace_period_hours:
+          name: Backup deadline grace period (hours)
+          description: Alert when the expected scheduled backup has not succeeded
+            by this many hours after its scheduled time.
+          default: 2
+          selector:
+            number:
+              min: 0.25
+              max: 24.0
+              step: 0.25
+              mode: box
+              unit_of_measurement: h
+        max_backup_age_hours:
+          name: Legacy maximum backup age (hours)
+          description: Fallback only when no next scheduled backup sensor is selected.
+            Ignored in schedule-aware mode.
+          default: 36
+          selector:
+            number:
+              min: 12.0
+              max: 336.0
+              step: 1.0
+              mode: box
+    host:
+      name: Host monitoring
+      icon: mdi:server
+      input:
+        uptime_entity:
+          name: Host uptime sensor
+          description: Select the host uptime timestamp sensor. A newer boot timestamp
+            signals a host restart.
+          selector:
+            entity:
+              domain:
+              - sensor
+              multiple: false
+              reorder: false
+        disk_usage_entity:
+          name: Disk usage sensor (%)
+          description: Select the primary host disk-usage sensor that reports percent
+            used (not free space or bytes).
+          selector:
+            entity:
+              domain:
+              - sensor
+              multiple: false
+              reorder: false
+        disk_usage_threshold:
+          name: Disk usage threshold (%)
+          description: Alert when the primary host disk usage stays above this percentage.
+          default: 90
+          selector:
+            number:
+              min: 50.0
+              max: 99.0
+              step: 1.0
+              mode: box
+        memory_usage_entity:
+          name: Primary RAM usage sensor (%)
+          description: Select the primary host RAM-usage percentage sensor (not free
+            or available memory in MB).
+          selector:
+            entity:
+              domain:
+              - sensor
+              multiple: false
+              reorder: false
+        memory_usage_threshold:
+          name: RAM usage threshold (%)
+          description: Threshold applied to the host and any additional RAM-usage
+            percentage sensors.
+          default: 90
+          selector:
+            number:
+              min: 50.0
+              max: 99.0
+              step: 1.0
+              mode: box
+        cpu_usage_entity:
+          name: Primary CPU usage sensor (%)
+          description: Select the primary host CPU-usage percentage sensor.
+          selector:
+            entity:
+              domain:
+              - sensor
+              multiple: false
+              reorder: false
+        cpu_usage_threshold:
+          name: CPU usage threshold (%)
+          description: Threshold applied to the host and any additional CPU-usage
+            percentage sensors.
+          default: 90
+          selector:
+            number:
+              min: 50.0
+              max: 99.0
+              step: 1.0
+              mode: box
+    other_devices:
+      name: Additional device monitoring
+      icon: mdi:tablet-dashboard
+      input:
+        cpu_usage_entities:
+          name: Additional CPU usage entities (%)
+          description: Select CPU percentage sensors from other devices; device names
+            are resolved automatically.
+          default: []
+          selector:
+            entity:
+              domain:
+              - sensor
+              multiple: true
+              reorder: false
+        memory_usage_entities:
+          name: Additional RAM usage entities (%)
+          description: Select RAM percentage sensors, not free RAM in MB.
+          default: []
+          selector:
+            entity:
+              domain:
+              - sensor
+              multiple: true
+              reorder: false
+        battery_temperature_entities:
+          name: Battery temperature entities (°C)
+          description: 'Optional: select temperature sensors reporting internal battery
+            temperature in degrees Celsius.'
+          default: []
+          selector:
+            entity:
+              domain:
+              - sensor
+              multiple: true
+              reorder: false
+        battery_temperature_threshold:
+          name: Battery temperature warning threshold (°C)
+          description: Warn when a selected battery temperature stays above this value.
+            This is a preventive warning threshold, not a device safety limit.
+          default: 40
+          selector:
+            number:
+              min: 30.0
+              max: 55.0
+              step: 1.0
+              mode: box
+        warning_hold_minutes:
+          name: High usage / temperature confirmation (minutes)
+          description: A CPU, RAM, disk or battery-temperature value must remain above
+            its threshold for this duration before a persistent warning is shown.
+          default: 5
+          selector:
+            number:
+              min: 1.0
+              max: 30.0
+              step: 1.0
+              mode: box
+        unavailable_delay_minutes:
+          name: Unavailable sensor confirmation (minutes)
+          description: Report a monitored sensor as unavailable after it stays in
+            an unavailable or unknown state for this duration.
+          default: 2
+          selector:
+            number:
+              min: 1.0
+              max: 30.0
+              step: 1.0
+              mode: box
+    notifications:
+      name: Notification actions
+      icon: mdi:bell-outline
+      input:
+        notification_actions:
+          name: Actions on new warnings and recovery
+          description: Use alert_title, alert_message and alert_type (warning, recovered
+            or host_restarted).
+          default: []
+          selector:
+            action: {}
+    floorplan_status:
+      name: Status output
+      icon: mdi:view-dashboard-outline
+      collapsed: true
+      input:
+        status_topic:
+          name: MQTT status topic (optional)
+          description: Optional MQTT topic for retained JSON status. Keep the existing
+            topic if a floor plan already consumes it.
+          default: ''
+          selector:
+            text:
+              multiline: false
+              multiple: false
+        status_memory:
+          name: MQTT status sensor (optional)
+          description: For restart-safe tracking, schedule-aware backup monitoring
+            and notifications on transitions, select the MQTT sensor subscribing to
+            the status topic.
+          default: ''
+          selector:
+            entity:
+              domain:
+              - sensor
+              multiple: false
+              reorder: false
+    ups:
+      name: UPS monitoring
+      icon: mdi:power-plug-battery
+      collapsed: true
+      input:
+        ups_enabled:
+          name: Enable UPS monitoring
+          default: false
+          selector:
+            boolean: {}
+        ups_event_name:
+          name: NUT UPS name / address
+          description: Exact UPS name from nut.ups_event (e.g. myups or myups@host).
+            A full address also accepts the corresponding bare name. Use unique UPS
+            names.
+          default: ''
+          selector:
+            text:
+              multiline: false
+              multiple: false
+        ups_status_entity:
+          name: UPS raw status
+          description: NUT raw status sensor (OL, OB, LB, RB, FSD). Required when
+            enabled.
+          default: ''
+          selector:
+            entity:
+              domain:
+              - sensor
+              multiple: false
+              reorder: false
+        ups_charge_entity:
+          name: UPS battery charge (%)
+          description: Optional battery charge percentage.
+          default: ''
+          selector:
+            entity:
+              domain:
+              - sensor
+              multiple: false
+              reorder: false
+        ups_load_entity:
+          name: UPS load (%)
+          description: Optional load percentage.
+          default: ''
+          selector:
+            entity:
+              domain:
+              - sensor
+              multiple: false
+              reorder: false
+        ups_power_entity:
+          name: UPS active power (W)
+          description: Optional measured or estimated output power in watts.
+          default: ''
+          selector:
+            entity:
+              domain:
+              - sensor
+              multiple: false
+              reorder: false
+        ups_telemetry_timeout_seconds:
+          name: UPS telemetry wait (seconds)
+          description: Wait for post-event UPS samples without blocking monitoring.
+            On timeout, omit stale values. Critical alerts stay immediate.
+          default: 70
+          selector:
+            number:
+              min: 0
+              max: 180
+              step: 5
+              mode: box
+              unit_of_measurement: s
+        ups_confirmation_seconds:
+          name: UPS transition confirmation (seconds)
+          description: Power loss, power restoration, communication loss and recovery
+            must persist for this duration. Short opposite events cancel the pending
+            transition. Critical battery and forced shutdown events are immediate.
+            Confirmation is evaluated every 5 seconds.
+          default: 10
+          selector:
+            number:
+              min: 0.0
+              max: 120.0
+              step: 5.0
+              mode: box
+              unit_of_measurement: s
+mode: queued
+max: 10
+max_exceeded: silent
+triggers:
+- trigger: state
+  entity_id: !input backup_event
+  id: backup_event_changed
+- trigger: state
+  entity_id: !input uptime_entity
+  id: host_restarted
+- trigger: numeric_state
+  entity_id: !input disk_usage_entity
+  above: !input disk_usage_threshold
+  for: 00:05:00
+  id: metric_changed
+- trigger: numeric_state
+  entity_id: !input memory_usage_entity
+  above: !input memory_usage_threshold
+  for: 00:05:00
+  id: metric_changed
+- trigger: numeric_state
+  entity_id: !input cpu_usage_entity
+  above: !input cpu_usage_threshold
+  for: 00:05:00
+  id: metric_changed
+- trigger: time_pattern
+  minutes: /1
+  id: refresh
+- trigger: homeassistant
+  event: start
+  id: refresh
+- trigger: event
+  event_type: nut.ups_event
+  id: ups_event
+  enabled: !input ups_enabled
+- trigger: time_pattern
+  seconds: /5
+  id: ups_confirm
+  enabled: !input ups_enabled
+variables:
+  status_topic: !input status_topic
+  status_memory: !input status_memory
+  ups_enabled: !input ups_enabled
+  ups_event_name: !input ups_event_name
+  ups_status_entity: !input ups_status_entity
+  ups_charge_entity: !input ups_charge_entity
+  ups_load_entity: !input ups_load_entity
+  ups_power_entity: !input ups_power_entity
+  ups_active: '{{ ups_enabled and ups_event_name | trim != '''' and ups_status_entity
+    != '''' and status_memory != '''' and status_topic | trim != '''' }}'
+  ups_event_type: '{{ trigger.event.data.get(''notify_type'', '''') | upper if trigger
+    is defined and trigger.id | default('''') == ''ups_event'' else '''' }}'
+  ups_event_matches: '{{ ups_active and trigger is defined and trigger.id | default('''')
+    == ''ups_event'' and trigger.event.data.get(''ups_name'', '''') in [ups_event_name
+    | trim, (ups_event_name | trim).split(''@'')[0]] and ups_event_type in [''ONBATT'',''ONLINE'',''LOWBATT'',''REPLBATT'',''COMMBAD'',''NOCOMM'',''COMMOK'',''FSD'']
+    }}'
+  ups_confirmation_seconds: !input ups_confirmation_seconds
+  ups_telemetry_timeout_seconds: !input ups_telemetry_timeout_seconds
+conditions:
+- condition: template
+  value_template: "{% set kind = trigger.id | default('') %}\n{% if kind == 'ups_event'
+    %}{{ ups_event_matches }}\n{% elif kind == 'ups_confirm' %}\n  {% set p = state_attr(status_memory,'ups')
+    if ups_active else none %}\n  {{ ups_active and p is mapping and p.get('entity')
+    == ups_status_entity and p.get('name') == ups_event_name and (p.get('pending_power','')
+    != '' or p.get('pending_comm') is not none or (state_attr(status_memory,'ups_notices')
+    or []) | length > 0) }}\n{% else %}{{ status_topic | trim != '' or kind != 'refresh'
+    }}{% endif %}"
+actions:
+- variables:
+    backup_event: !input backup_event
+    last_successful_backup: !input last_successful_backup
+    max_backup_age_hours: !input max_backup_age_hours
+    next_scheduled_backup: !input next_scheduled_backup
+    backup_manager_state: !input backup_manager_state
+    backup_grace_period_hours: !input backup_grace_period_hours
+    schedule_tracking: '{{ next_scheduled_backup != '''' and status_memory != ''''
+      and status_topic | trim != '''' }}'
+    backup_now_at: '{{ as_timestamp(now()) | int }}'
+    backup_next_state: '{{ states(next_scheduled_backup) if next_scheduled_backup
+      else ''unknown'' }}'
+    backup_next_at: '{{ as_timestamp(backup_next_state, 0) | int }}'
+    backup_ok_at: '{{ as_timestamp(states(last_successful_backup), 0) | int }}'
+    backup_previous_due: '{{ state_attr(status_memory, ''backup_expected_at'') | int(0)
+      if status_memory else 0 }}'
+    backup_manager_status: '{{ states(backup_manager_state) if backup_manager_state
+      else ''idle'' }}'
+    backup_expected_at: "{% if not schedule_tracking %}\n  0\n{% elif backup_next_at
+      > 0 %}\n  {% if backup_previous_due > 0 and backup_ok_at < backup_previous_due
+      and backup_now_at >= backup_previous_due - 60 and backup_next_at >= backup_previous_due
+      %}\n    {{ backup_previous_due }}\n  {% elif backup_next_at > backup_ok_at %}\n
+      \   {{ backup_next_at }}\n  {% else %}\n    0\n  {% endif %}\n{% elif backup_next_state
+      == 'unknown' and backup_manager_status == 'idle' %}\n  0\n{% else %}\n  {{ backup_previous_due
+      }}\n{% endif %}"
+    uptime_entity: !input uptime_entity
+    disk_usage_entity: !input disk_usage_entity
+    disk_usage_threshold: !input disk_usage_threshold
+    memory_usage_entity: !input memory_usage_entity
+    memory_usage_threshold: !input memory_usage_threshold
+    cpu_usage_entity: !input cpu_usage_entity
+    cpu_usage_threshold: !input cpu_usage_threshold
+    cpu_usage_entities: !input cpu_usage_entities
+    memory_usage_entities: !input memory_usage_entities
+    battery_temperature_entities: !input battery_temperature_entities
+    battery_temperature_threshold: !input battery_temperature_threshold
+    warning_hold_minutes: !input warning_hold_minutes
+    unavailable_delay_minutes: !input unavailable_delay_minutes
+    usage_metrics: "{% set ns = namespace(values=[(cpu_usage_entity, 'CPU', cpu_usage_threshold),
+      (memory_usage_entity, 'RAM', memory_usage_threshold), (disk_usage_entity, 'Disc',
+      disk_usage_threshold)]) %} {% for e in cpu_usage_entities %}\n  {% if e and
+      e != cpu_usage_entity %}\n    {% set ns.values = ns.values + [(e, 'CPU', cpu_usage_threshold)]
+      %}\n  {% endif %}\n{% endfor %} {% for e in memory_usage_entities %}\n  {% if
+      e and e != memory_usage_entity %}\n    {% set ns.values = ns.values + [(e, 'RAM',
+      memory_usage_threshold)] %}\n  {% endif %}\n{% endfor %} {{ ns.values | unique
+      | list }}"
+    temperature_metrics: "{% set ns = namespace(values=[]) %} {% for e in battery_temperature_entities
+      %}\n  {% if e %}\n    {% set ns.values = ns.values + [(e, 'Baterie', battery_temperature_threshold)]
+      %}\n  {% endif %}\n{% endfor %} {{ ns.values | unique | list }}"
+    all_metrics: '{{ usage_metrics + temperature_metrics }}'
+    monitored_entities: '{{ ([backup_event, last_successful_backup, next_scheduled_backup,
+      backup_manager_state, uptime_entity] + usage_metrics | map(attribute=0) | list
+      + temperature_metrics | map(attribute=0) | list + ([ups_status_entity] if ups_active
+      else [])) | reject(''eq'', '''') | unique | list }}'
+    high_since: "{% set snapshot = state_attr(status_memory, 'high_since') if status_memory
+      else none %} {% set old = snapshot if snapshot is mapping else {} %} {% set
+      ns = namespace(values=[]) %} {% for e, kind, limit in all_metrics %}\n  {% set
+      key = e ~ ':' ~ limit %}\n  {% if is_number(states(e)) and states(e) | float(0)
+      > limit | float(0) %}\n    {% set ns.values = ns.values + [(key, old.get(key,
+      as_timestamp(now()) | int))] %}\n  {% endif %}\n{% endfor %} {{ dict(ns.values)
+      }}"
+    unavailable_since: "{% set snapshot = state_attr(status_memory, 'unavailable_since')
+      if status_memory else none %} {% set old = snapshot if snapshot is mapping else
+      {} %} {% set ns = namespace(values=[]) %} {% for e in monitored_entities %}\n
+      \ {% set missing = states(e) == 'unavailable' if e in [backup_event, last_successful_backup,
+      next_scheduled_backup] else states(e) in ['unavailable', 'unknown'] %}\n  {%
+      if missing %}\n    {% set obj = states[e] %}\n    {% set first = as_timestamp(obj.last_changed,
+      as_timestamp(now())) if obj else as_timestamp(now()) %}\n    {% set ns.values
+      = ns.values + [(e, old.get(e, first | int))] %}\n  {% endif %}\n{% endfor %}
+      {{ dict(ns.values) }}"
+    ups_label: '{{ device_name(ups_status_entity) or ''UPS'' if ups_status_entity
+      else ''UPS'' }}'
+    ups_previous: '{% set old = state_attr(status_memory, ''ups'') if status_memory
+      else none %} {{ old if old is mapping and old.get(''entity'') == ups_status_entity
+      and old.get(''name'') == ups_event_name else {} }}'
+    ups_raw: '{{ states(ups_status_entity).upper().split() if ups_active else [] }}'
+    ups_now: '{{ as_timestamp(now()) }}'
+    ups_event_at: '{{ as_timestamp(trigger.event.time_fired, ups_now) if ups_event_matches
+      else 0 }}'
+    ups_reported_at: '{{ as_timestamp(states[ups_status_entity].last_reported, 0)
+      if ups_active and has_value(ups_status_entity) else 0 }}'
+    ups_snapshot: "{% if not ups_active %}\n  {{ {} }}\n{% else %}\n  {% set p = ups_previous
+      %}\n  {% set n = namespace(power=p.get('power','unknown'), since=p.get('since',0)|int(0),
+      low=p.get('low',false), replace=p.get('replace',false), fsd=p.get('fsd',false),
+      comm=p.get('comm',false), comm_at=p.get('comm_at',0)|float(0), pending_power=p.get('pending_power',''),
+      pending_power_since=p.get('pending_power_since',0)|float(0), pending_comm=p.get('pending_comm'),
+      pending_comm_since=p.get('pending_comm_since',0)|float(0), restored_at=p.get('restored_at',0)|float(0),
+      power_at=p.get('power_at',0)|float(0), low_at=p.get('low_at',0)|int(0), replace_at=p.get('replace_at',0)|int(0),
+      fsd_at=p.get('fsd_at',0)|int(0)) %}\n  {% set raw_power = 'on_battery' if 'OB'
+      in ups_raw else 'online' if 'OL' in ups_raw else 'unknown' %}\n  {% set typ
+      = ups_event_type if ups_event_matches else '' %}\n  {% set delay = ups_confirmation_seconds
+      | float(10) %}\n  {% set desired_power = n.pending_power if n.pending_power
+      else n.power %}\n  {% if typ in ['ONBATT','ONLINE'] %}\n    {% set desired_power
+      = 'on_battery' if typ == 'ONBATT' else 'online' %}\n    {% set n.power_at =
+      ups_event_at %}\n  {% elif ups_now - n.power_at >= 120 %}\n    {% set desired_power
+      = raw_power %}\n  {% endif %}\n  {% if desired_power == 'unknown' %}\n    {%
+      set n.pending_power = '' %}{% set n.pending_power_since = 0 %}\n  {% elif desired_power
+      == n.power %}\n    {% set n.pending_power = '' %}{% set n.pending_power_since
+      = 0 %}\n  {% elif n.power == 'unknown' and desired_power == 'online' %}\n    {%
+      set n.power = 'online' %}{% set n.since = 0 %}\n    {% set n.pending_power =
+      '' %}{% set n.pending_power_since = 0 %}\n  {% else %}\n    {% if desired_power
+      != n.pending_power or n.pending_power_since <= 0 %}\n      {% set n.pending_power
+      = desired_power %}\n      {% set n.pending_power_since = ups_event_at if typ
+      in ['ONBATT','ONLINE'] else ups_now %}\n    {% endif %}\n    {% if ups_now -
+      n.pending_power_since >= delay %}\n      {% set n.power = n.pending_power %}\n
+      \     {% if n.power == 'on_battery' %}\n        {% set n.since = n.pending_power_since
+      %}\n      {% else %}\n        {% set n.restored_at = n.pending_power_since %}{%
+      set n.since = 0 %}\n      {% endif %}\n      {% set n.pending_power = '' %}{%
+      set n.pending_power_since = 0 %}\n    {% endif %}\n  {% endif %}\n  {% if typ
+      == 'LOWBATT' %}\n    {% set n.low = true %}{% set n.low_at = ups_event_at %}\n
+      \ {% elif raw_power != 'unknown' and ups_now - n.low_at >= 120 %}\n    {% set
+      n.low = 'LB' in ups_raw %}\n  {% endif %}\n  {% if typ == 'REPLBATT' %}\n    {%
+      set n.replace = true %}{% set n.replace_at = ups_event_at %}\n  {% elif raw_power
+      != 'unknown' and ups_now - n.replace_at >= 120 %}\n    {% set n.replace = 'RB'
+      in ups_raw %}\n  {% endif %}\n  {% if typ == 'FSD' %}\n    {% set n.fsd = true
+      %}{% set n.fsd_at = ups_event_at %}\n  {% elif raw_power != 'unknown' and ups_now
+      - n.fsd_at >= 120 %}\n    {% set n.fsd = 'FSD' in ups_raw %}\n  {% endif %}\n
+      \ {% if typ in ['COMMBAD','NOCOMM','COMMOK'] %}\n    {% set n.comm_at = ups_event_at
+      %}\n    {% set desired_comm = typ != 'COMMOK' %}\n    {% if desired_comm ==
+      n.comm %}\n      {% set n.pending_comm = none %}{% set n.pending_comm_since
+      = 0 %}\n    {% elif n.pending_comm is none or desired_comm != n.pending_comm
+      or n.pending_comm_since <= 0 %}\n      {% set n.pending_comm = desired_comm
+      %}{% set n.pending_comm_since = ups_event_at %}\n    {% endif %}\n  {% endif
+      %}\n  {% if typ not in ['COMMBAD','NOCOMM','COMMOK'] and n.comm and n.pending_comm
+      is none and ups_now - n.comm_at >= 600 and raw_power != 'unknown' and ups_reported_at
+      > n.comm_at and 0 <= ups_now - ups_reported_at <= 120 %}\n    {% set n.comm
+      = false %}\n  {% endif %}\n  {% if n.pending_comm is not none and ups_now -
+      n.pending_comm_since >= delay %}\n    {% set n.comm = n.pending_comm %}\n    {%
+      set n.pending_comm = none %}{% set n.pending_comm_since = 0 %}\n  {% endif %}\n
+      \ {{ dict(entity=ups_status_entity,name=ups_event_name,power=n.power,since=n.since,low=n.low,replace=n.replace,fsd=n.fsd,comm=n.comm,comm_at=n.comm_at,pending_power=n.pending_power,pending_power_since=n.pending_power_since,pending_comm=n.pending_comm,pending_comm_since=n.pending_comm_since,restored_at=n.restored_at,power_at=n.power_at,low_at=n.low_at,replace_at=n.replace_at,fsd_at=n.fsd_at)
+      }}\n{% endif %}"
+    ups_details: '{% set ns = namespace(parts=[]) %}{% for e, label, unit in [(ups_charge_entity,''Baterie'',''%''),(ups_load_entity,''Sarcină'',''%''),(ups_power_entity,''Putere'',''
+      W'')] %}{% if e and is_number(states(e)) %}{% set ns.parts = ns.parts + [label
+      ~ '': '' ~ states(e) ~ unit] %}{% endif %}{% endfor %}{{ ns.parts | join(''
+      · '') }}'
+    ups_items: "{% set ns = namespace(items=[]) %}\n{% if ups_active %}\n  {% if ups_snapshot.get('power')
+      == 'on_battery' %}\n    {% set ns.items = ns.items + [dict(entity=ups_status_entity,name=ups_label
+      ~ ' · Alimentare întreruptă',detail='Funcționează pe baterie' ~ (' · ' ~ ups_details
+      if ups_details else ''))] %}\n  {% endif %}\n  {% for flag, title, detail in
+      [('low','Baterie descărcată','Nivel critic al bateriei'),('replace','Înlocuire
+      baterie','UPS solicită înlocuirea bateriei'),('fsd','Oprire de siguranță','NUT
+      semnalizează forced shutdown'),('comm','Comunicare UPS pierdută','Monitorul
+      NUT nu poate comunica cu UPS-ul')] %}\n    {% if ups_snapshot.get(flag,false)
+      %}{% set ns.items = ns.items + [dict(entity=ups_status_entity,name=ups_label
+      ~ ' · ' ~ title,detail=detail ~ (' · ' ~ ups_details if ups_details and flag
+      == 'low' else ''))] %}{% endif %}\n  {% endfor %}\n{% elif ups_enabled %}\n
+      \ {% set ns.items = ns.items + [dict(entity=ups_status_entity or 'ups_monitoring',name='Monitorizare
+      UPS incompletă',detail='Configurează numele NUT, senzorul de stare și memoria
+      MQTT.')] %}\n{% endif %}\n{{ ns.items }}"
+    status_items: "{% set ns = namespace(items=[]) %}\n{% if state_attr(backup_event,
+      'event_type') == 'failed' %}\n  {% set ns.items = ns.items + [dict(entity=backup_event,
+      name='Backup eșuat', detail=state_attr(backup_event, 'failed_reason') or 'Motiv
+      indisponibil')] %}\n{% elif state_attr(backup_event, 'event_type') == 'in_progress'
+      and status_memory %}\n  {% set old = state_attr(status_memory, 'items') or []
+      %}\n  {% set ns.items = ns.items + (old | selectattr('entity', 'eq', backup_event)
+      | selectattr('name', 'eq', 'Backup eșuat') | list) %}\n{% endif %}\n{% if next_scheduled_backup
+      and not schedule_tracking %}\n  {% set ns.items = ns.items + [dict(entity=next_scheduled_backup,
+      name='Monitorizare backup incompletă', detail='Configurează topicul MQTT și
+      senzorul de stare.')] %}\n{% elif schedule_tracking and backup_expected_at |
+      int(0) > 0 and backup_ok_at < backup_expected_at | int(0) and backup_now_at
+      >= backup_expected_at | int(0) + backup_grace_period_hours | float(2) * 3600
+      %}\n  {% set due = as_local(as_datetime(backup_expected_at | int)).strftime('%d.%m.%Y
+      %H:%M') %}\n  {% set last = as_local(as_datetime(backup_ok_at)).strftime('%d.%m.%Y
+      %H:%M') if backup_ok_at > 0 else 'Nicio copie reușită' %}\n  {% set detail =
+      'Programat: ' ~ due ~ ' · Ultima copie: ' ~ last %}\n  {% if backup_manager_status
+      == 'create_backup' %}{% set detail = detail ~ ' · Backup încă în desfășurare'
+      %}{% endif %}\n  {% set ns.items = ns.items + [dict(entity=last_successful_backup,
+      name='Backup întârziat', detail=detail)] %}\n{% elif not next_scheduled_backup
+      and backup_ok_at > 0 and backup_now_at - backup_ok_at > max_backup_age_hours
+      | float(36) * 3600 %}\n  {% set ns.items = ns.items + [dict(entity=last_successful_backup,
+      name='Backup întârziat', detail='Ultima copie reușită: ' ~ as_local(as_datetime(backup_ok_at)).strftime('%d.%m.%Y
+      %H:%M'))] %}\n{% endif %}\n{% for e in monitored_entities %}\n  {% set first
+      = unavailable_since.get(e) %}\n  {% if first is not none and as_timestamp(now())
+      - first | float(0) >= unavailable_delay_minutes | float(2) * 60 %}\n    {% set
+      dev = device_name(e) or area_name(e) or 'Sistem' %}\n    {% set metric_label
+      = namespace(value='Backup' if e == backup_event else 'Ultimul backup' if e ==
+      last_successful_backup else 'Uptime' if e == uptime_entity else state_attr(e,'friendly_name')
+      or e) %}\n    {% for m, kind, limit in all_metrics %}\n      {% if m == e %}{%
+      set metric_label.value = kind %}{% endif %}\n    {% endfor %}\n    {% set ns.items
+      = ns.items + [dict(entity=e, name=dev ~ ' · ' ~ metric_label.value, detail='Senzor
+      indisponibil (' ~ states(e) ~ ')')] %}\n  {% endif %}\n{% endfor %} {% for e,
+      kind, limit in all_metrics %}\n  {% set first = high_since.get(e ~ ':' ~ limit)
+      %}\n  {% if first is not none and is_number(states(e)) and as_timestamp(now())
+      - first | float(0) >= warning_hold_minutes | float(5) * 60 %}\n    {% set dev
+      = device_name(e) or area_name(e) or 'Sistem' %}\n    {% set unit = '°C' if kind
+      == 'Baterie' else '%' %}\n    {% set ns.items = ns.items + [dict(entity=e, name=dev
+      ~ ' · ' ~ kind, detail=states(e) ~ unit ~ ' · prag ' ~ limit ~ unit)] %}\n  {%
+      endif %}\n{% endfor %} {{ ns.items + ups_items }}"
+    previous_items: '{% set snapshot = state_attr(status_memory, ''items'') if status_memory
+      else none %} {{ snapshot if snapshot is sequence and snapshot is not string
+      else [] }}'
+    new_issues: '{% set ns = namespace(items=[]) %}{% for item in status_items %}{%
+      if (previous_items | selectattr(''entity'',''eq'',item.entity) | selectattr(''name'',''eq'',item.name)
+      | list | length) == 0 %}{% set ns.items = ns.items + [item] %}{% endif %}{%
+      endfor %}{{ ns.items }}'
+    recovered_issues: '{% set ns = namespace(items=[]) %}{% for item in previous_items
+      %}{% if (status_items | selectattr(''entity'',''eq'',item.entity) | selectattr(''name'',''eq'',item.name)
+      | list | length) == 0 %}{% set ns.items = ns.items + [item] %}{% endif %}{%
+      endfor %}{{ ns.items }}'
+    is_host_restart: "{{ trigger.id | default('') == 'host_restarted' and trigger.from_state
+      is not none and trigger.to_state is not none\n   and as_timestamp(trigger.from_state.state,
+      0) > 0\n   and as_timestamp(trigger.to_state.state, 0) > as_timestamp(trigger.from_state.state,
+      0) }}"
+    ups_notice_pending: "{% set old = state_attr(status_memory, 'ups_notices') if
+      ups_active and ups_previous else none %}\n{% set ns = namespace(items=old if
+      old is sequence and old is not string and old is not mapping else []) %}\n{%
+      if ups_active %}\n  {% for item in new_issues %}\n    {% if item.entity == ups_status_entity
+      and item.name == ups_label ~ ' · Alimentare întreruptă' %}\n      {% set ns.items
+      = ns.items + [dict(kind='on_battery', at=ups_snapshot.get('since',0)|float(0)
+      or ups_now, deadline=ups_now + ups_telemetry_timeout_seconds|float(70), duration=0)]
+      %}\n    {% endif %}\n  {% endfor %}\n  {% for item in recovered_issues %}\n
+      \   {% if item.entity == ups_status_entity and item.name == ups_label ~ ' ·
+      Alimentare întreruptă' and ups_snapshot.get('power') == 'online' %}\n      {%
+      set at = ups_snapshot.get('restored_at',0)|float(0) or ups_now %}\n      {%
+      set since = ups_previous.get('since',0)|float(0) %}\n      {% set ns.items =
+      ns.items + [dict(kind='online', at=at, deadline=ups_now + ups_telemetry_timeout_seconds|float(70),
+      duration=([0, at - since]|max|round(0)|int) if since > 0 else -1)] %}\n    {%
+      endif %}\n  {% endfor %}\n{% endif %}\n{{ ns.items if ups_active else [] }}"
+    ups_telemetry_samples: "{% set ns = namespace(items=[]) %}\n{% for e,label,unit
+      in [(ups_charge_entity,'Baterie','%'),(ups_load_entity,'Sarcină','%'),(ups_power_entity,'Putere','
+      W')] %}\n  {% if e %}\n    {% set obj = states[e] %}\n    {% set ns.items =
+      ns.items + [dict(label=label,unit=unit,value=states(e),reported=as_timestamp(obj.last_reported,0)
+      if obj else 0)] %}\n  {% endif %}\n{% endfor %}\n{{ ns.items }}"
+    ups_notice_dispatch: "{% set ns = namespace(waiting=[], ready=[]) %}\n{% for n
+      in ups_notice_pending %}\n  {% set at = n.at|float(0) %}\n  {% set superseded
+      = ups_snapshot.get('power') != n.kind or (ups_snapshot.get('pending_power','')
+      not in ['',n.kind]) %}\n  {% set raw_ok = ('OB' in ups_raw if n.kind == 'on_battery'
+      else 'OL' in ups_raw) and ups_reported_at >= at and not ups_snapshot.get('comm',false)
+      and ups_snapshot.get('pending_comm') != true and not superseded %}\n  {% set
+      f = namespace(parts=[]) %}\n  {% if raw_ok %}\n    {% for s in ups_telemetry_samples
+      %}\n      {% if is_number(s.value) and s.reported|float(0) >= at %}\n        {%
+      set f.parts = f.parts + [s.label ~ ': ' ~ s.value ~ s.unit] %}\n      {% endif
+      %}\n    {% endfor %}\n  {% endif %}\n  {% set complete = f.parts|length == ups_telemetry_samples|length
+      %}\n  {% if complete or superseded or ups_now >= n.deadline|float(0) %}\n    {%
+      set detail = f.parts|join(' · ') %}\n    {% if not complete %}\n      {% set
+      detail = detail ~ (' · ' if detail else '') ~ ('Telemetrie parțială' if f.parts
+      else 'Telemetrie actualizată indisponibilă') %}\n    {% endif %}\n    {% set
+      ns.ready = ns.ready + [dict(kind=n.kind,at=at,duration=n.duration,detail=detail)]
+      %}\n  {% else %}\n    {% set ns.waiting = ns.waiting + [n] %}\n  {% endif %}\n{%
+      endfor %}\n{{ dict(waiting=ns.waiting,ready=ns.ready) }}"
+    notify_new_issues: '{% set ns = namespace(items=[]) %}{% for item in new_issues
+      %}{% if not (ups_active and item.entity == ups_status_entity and item.name ==
+      ups_label ~ '' · Alimentare întreruptă'') %}{% set ns.items = ns.items + [item]
+      %}{% endif %}{% endfor %}{{ ns.items }}'
+    notify_recovered_issues: '{% set ns = namespace(items=[]) %}{% for item in recovered_issues
+      %}{% if not (ups_active and item.entity == ups_status_entity and item.name ==
+      ups_label ~ '' · Alimentare întreruptă'' and ups_snapshot.get(''power'') ==
+      ''online'') %}{% set ns.items = ns.items + [item] %}{% endif %}{% endfor %}{{
+      ns.items }}'
+    notify_warning_count: '{{ notify_new_issues|length + (ups_notice_dispatch.ready|selectattr(''kind'',''eq'',''on_battery'')|list|length)
+      }}'
+    notify_recovery_count: '{{ notify_recovered_issues|length + (ups_notice_dispatch.ready|selectattr(''kind'',''eq'',''online'')|list|length)
+      }}'
+    alert_type: '{{ ''warning'' if notify_warning_count > 0 else ''recovered'' if
+      notify_recovery_count > 0 else ''host_restarted'' }}'
+    alert_title: "{{ '⚠️ Monitorizare sistem · ' ~ notify_warning_count ~ (' problemă
+      nouă' if notify_warning_count == 1 else ' probleme noi') if notify_warning_count
+      > 0 else '✅ Monitorizare sistem · restabilit' if notify_recovery_count > 0 else
+      '\U0001F504 Monitorizare sistem · server repornit' }}"
+    alert_message: "{% set ns = namespace(lines=[]) %}\n{% for item in notify_new_issues
+      %}{% set ns.lines = ns.lines + ['⚠️ ' ~ item.name ~ ': ' ~ item.detail] %}{%
+      endfor %}\n{% for item in notify_recovered_issues %}{% set ns.lines = ns.lines
+      + ['✅ Restabilit: ' ~ item.name] %}{% endfor %}\n{% for n in ups_notice_dispatch.ready
+      %}\n  {% set d = n.duration|int(-1) %}\n  {% set text = '⚠️ ' ~ ups_label ~
+      ' · Alimentare întreruptă: Funcționează pe baterie' if n.kind == 'on_battery'
+      else '✅ ' ~ ups_label ~ ' · Alimentare electrică restabilită' ~ (' · Durată
+      estimată: ' ~ (d//60) ~ ' min ' ~ (d%60) ~ ' sec' if d >= 0 else '') %}\n  {%
+      set ns.lines = ns.lines + [text ~ (' · ' ~ n.detail if n.detail else '')] %}\n{%
+      endfor %}\n{% if is_host_restart %}{% set ns.lines = ns.lines + ['\U0001F504
+      Server repornit. Uptime: ' ~ states(uptime_entity) ~ '.'] %}{% endif %}\n{{
+      ns.lines | join('\\n') }}"
+- if:
+  - condition: template
+    value_template: '{{ status_topic | trim != '''' }}'
+  then:
+  - action: mqtt.publish
+    continue_on_error: true
+    data:
+      topic: '{{ status_topic | trim }}'
+      retain: true
+      qos: 1
+      payload: '{{ dict(count=status_items | length, items=status_items, high_since=high_since,
+        unavailable_since=unavailable_since, metrics=usage_metrics, backup=last_successful_backup,
+        uptime=uptime_entity, backup_expected_at=backup_expected_at | int(0), ups=ups_snapshot,
+        ups_notices=ups_notice_dispatch.waiting) | to_json }}'
+  - if:
+    - condition: template
+      value_template: '{{ ups_active }}'
+    then:
+    - wait_template: '{{ state_attr(status_memory,''ups'') == ups_snapshot and state_attr(status_memory,''items'')
+        == status_items and state_attr(status_memory,''ups_notices'') == ups_notice_dispatch.waiting
+        }}'
+      timeout: 00:00:03
+      continue_on_timeout: true
+- if:
+  - condition: template
+    value_template: '{{ notify_warning_count > 0 or notify_recovery_count > 0 or is_host_restart
+      }}'
+  then: !input notification_actions

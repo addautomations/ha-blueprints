@@ -1,0 +1,323 @@
+blueprint:
+  name: Offline Devices Monitor
+  description: "**Version: v2026.12.2**\n\n- \U0001F4E4 **Status output** (optional)
+    publishes the current offline list to retained MQTT for a floorplan or device
+    dashboard. The memory helper still tracks notification transitions.\n- \U0001F4E1
+    Detects `unavailable` devices and stopped services.\n- ⏱️ Configurable delay and
+    restart-safe checks.\n- \U0001F6E1️ Prevents Zigbee2MQTT outage alert cascades.\n-
+    \U0001F514 Grouped offline/recovery notifications with persistent state.\n\n\U0001F517
+    **GitHub repository:** [addautomations/ha-blueprints](https://github.com/addautomations/ha-blueprints)"
+  domain: automation
+  author: addautomations
+  homeassistant:
+    min_version: 2024.10.0
+  input:
+    devices:
+      name: Devices
+      icon: mdi:lan
+      input:
+        dependent_entities:
+          name: Dependent devices (Zigbee2MQTT)
+          description: 'Select one representative entity per device. Only unavailable
+            means offline. These are muted when the service dependency is down and
+            for a grace period after it recovers.
+
+            '
+          default: []
+          selector:
+            entity:
+              multiple: true
+              reorder: false
+        independent_entities:
+          name: Independent devices
+          description: 'Devices monitored independently of Zigbee2MQTT, e.g. amplifiers.
+            Only unavailable means offline.
+
+            '
+          default: []
+          selector:
+            entity:
+              multiple: true
+              reorder: false
+        dependency_entities:
+          name: Dependency health sensors
+          description: 'Select the binary sensors expected to be on before dependent
+            Zigbee devices can be checked (e.g. Zigbee2MQTT running and Zigbee2MQTT
+            bridge connection). If any is down or has just recovered, individual device
+            alerts are temporarily muted.
+
+            '
+          default: []
+          selector:
+            entity:
+              domain:
+              - binary_sensor
+              multiple: true
+              reorder: false
+        off_entities:
+          name: Independent running sensors
+          description: 'Binary sensors where off (or unavailable) indicates failure,
+            e.g. Zigbee2MQTT running.
+
+            '
+          default: []
+          selector:
+            entity:
+              multiple: true
+              domain:
+              - binary_sensor
+              reorder: false
+        dependent_off_entities:
+          name: Dependent connectivity sensors
+          description: 'Binary sensors where off (or unavailable) indicates failure;
+            alerts are muted while the dependency is down or recovering.
+
+            '
+          default: []
+          selector:
+            entity:
+              multiple: true
+              domain:
+              - binary_sensor
+              reorder: false
+    settings:
+      name: Alert logic
+      icon: mdi:cog
+      input:
+        delay_entity:
+          name: Offline delay in minutes
+          description: Select the input_number helper containing the confirmation
+            delay in minutes before reporting a device as unavailable.
+          selector:
+            entity:
+              domain:
+              - input_number
+              multiple: false
+              reorder: false
+        memory_entity:
+          name: Persistent alert memory helper
+          description: 'Required input_text helper, max length at least 100 characters.
+            Stores a fingerprint and notification state for recovery/restarts.
+
+            '
+          selector:
+            entity:
+              domain:
+              - input_text
+              multiple: false
+              reorder: false
+    notifications:
+      name: Notification actions
+      icon: mdi:bell
+      input:
+        offline_actions:
+          name: When devices go offline
+          description: 'Use {{ offline_devices }} (bullet list), {{ offline_count
+            }}, and {{ offline_minutes }} in your notification.
+
+            '
+          default: []
+          selector:
+            action: {}
+        recovery_actions:
+          name: When devices recover
+          description: 'Use {{ recovered_devices }} (bullet list) and {{ recovered_count
+            }}.
+
+            '
+          default: []
+          selector:
+            action: {}
+    reminder:
+      name: Periodic offline reminder
+      icon: mdi:bell-clock
+      input:
+        reminder_enabled:
+          name: Enable periodic reminder
+          default: true
+          selector:
+            boolean: {}
+        reminder_hours:
+          name: Reminder interval
+          description: Hours between grouped reminders for persistent offline devices.
+          default: 24
+          selector:
+            number:
+              min: 1.0
+              max: 720.0
+              step: 1.0
+              mode: box
+              unit_of_measurement: h
+        reminder_memory_entity:
+          name: Persistent reminder timestamp (optional)
+          description: Separate input_text helper (max length at least 10, no initial
+            value). Leave empty to disable reminders without affecting existing alerts.
+          default: ''
+          selector:
+            entity:
+              domain:
+              - input_text
+              multiple: false
+              reorder: false
+        reminder_actions:
+          name: Periodic reminder actions
+          description: Configure notification actions using {{ reminder_count }},
+            {{ reminder_devices }} and {{ reminder_hours }}. Configure both this and
+            the reminder memory helper.
+          default: []
+          selector:
+            action: {}
+    floorplan_status:
+      name: Status output
+      icon: mdi:view-dashboard-outline
+      collapsed: true
+      input:
+        status_topic:
+          name: MQTT status topic (optional)
+          description: 'Publishes the current offline list after each check, including
+            an empty list after recovery. Uses the configured delay and Zigbee2MQTT
+            dependency rules. Leave blank to disable. Example use: a floorplan warning
+            or a dashboard list of affected devices.'
+          default: ''
+          selector:
+            text:
+              multiline: false
+              multiple: false
+mode: single
+max_exceeded: silent
+triggers:
+- trigger: time_pattern
+  minutes: /1
+- trigger: homeassistant
+  event: start
+variables:
+  reminder_enabled: !input reminder_enabled
+  reminder_hours: !input reminder_hours
+  reminder_memory_entity: !input reminder_memory_entity
+  status_topic: !input status_topic
+  dependent_entities: !input dependent_entities
+  independent_entities: !input independent_entities
+  dependency_entities: !input dependency_entities
+  off_entities: !input off_entities
+  dependent_off_entities: !input dependent_off_entities
+  delay_entity: !input delay_entity
+  memory_entity: !input memory_entity
+  offline_minutes: '{{ states(delay_entity) | float(5) }}'
+  watched_entities: "{{ (dependent_entities + independent_entities + off_entities\n
+    \    + dependent_off_entities) | unique | sort | list }}"
+  fingerprint: "{{ (('d:' ~ (dependent_entities | sort | join(','))\n      ~ '|i:'
+    ~ (independent_entities | sort | join(','))\n      ~ '|o:' ~ (off_entities | sort
+    | join(','))\n      ~ '|c:' ~ (dependent_off_entities | sort | join(','))\n      ~
+    '|s:' ~ (dependency_entities | sort | join(','))) | md5) }}"
+  previous_flags: "{% set raw = states(memory_entity) %} {% set expected = fingerprint
+    ~ ':' %} {{ (raw[33:] if raw.startswith(expected)\n   and (raw | length == 33
+    + watched_entities | length)\n   and raw[33:] | regex_match('^[01]+$')\n   else
+    '0' * (watched_entities | length)) | list }}"
+  dependency_ready: "{% set ns = namespace(ready=true) %} {% for e in dependency_entities
+    %}\n  {% set obj = states[e] %}\n  {% if not is_state(e, 'on') or obj is none\n
+    \     or (as_timestamp(now()) - as_timestamp(obj.last_changed)) < offline_minutes
+    * 60 %}\n    {% set ns.ready = false %}\n  {% endif %}\n{% endfor %} {{ ns.ready
+    }}"
+  current_flags: "{% set ns = namespace(flags=[]) %} {% for e in watched_entities
+    %}\n  {% set idx = loop.index0 %}\n  {% set old = previous_flags[idx] %}\n  {%
+    set s = states(e) %}\n  {% set dependent = e in dependent_entities or e in dependent_off_entities
+    %}\n  {% set special = e in off_entities or e in dependent_off_entities %}\n  {%
+    set bad = (s in ['off','unavailable'] if special else s == 'unavailable') %}\n
+    \ {% set obj = states[e] %}\n  {% set elapsed = as_timestamp(now()) - as_timestamp(obj.last_changed
+    if obj else now()) %}\n  {% if dependent and not dependency_ready %}\n    {% set
+    result = old %}\n  {% elif s == 'unknown' and not (e.startswith('cover.') and
+    is_number(state_attr(e, 'current_position'))) %}\n    {% set result = old %}\n
+    \ {% elif bad and (old == '1' or elapsed >= offline_minutes * 60) %}\n    {% set
+    result = '1' %}\n  {% else %}\n    {% set result = '0' %}\n  {% endif %}\n  {%
+    set ns.flags = ns.flags + [result] %}\n{% endfor %} {{ ns.flags }}"
+  offline_devices: "{% set ns = namespace(items=[]) %} {% for e in watched_entities
+    %}\n  {% if previous_flags[loop.index0] == '0' and current_flags[loop.index0]
+    == '1' %}\n    {% set area = area_name(e) %}\n    {% set title = device_name(e)
+    or state_attr(e,'friendly_name') or e %}\n    {% set ns.items = ns.items + ['-
+    ' ~ title ~ (' (' ~ area ~ ')' if area else '')] %}\n  {% endif %}\n{% endfor
+    %} {{ ns.items | join('\\n') }}"
+  recovered_devices: "{% set ns = namespace(items=[]) %} {% for e in watched_entities
+    %}\n  {% if previous_flags[loop.index0] == '1' and current_flags[loop.index0]
+    == '0' %}\n    {% set area = area_name(e) %}\n    {% set title = device_name(e)
+    or state_attr(e,'friendly_name') or e %}\n    {% set ns.items = ns.items + ['-
+    ' ~ title ~ (' (' ~ area ~ ')' if area else '')] %}\n  {% endif %}\n{% endfor
+    %} {{ ns.items | join('\\n') }}"
+  offline_count: '{{ offline_devices.split(''
+
+    '') | count if offline_devices | trim else 0 }}'
+  recovered_count: '{{ recovered_devices.split(''
+
+    '') | count if recovered_devices | trim else 0 }}'
+  next_memory: '{{ fingerprint ~ '':'' ~ (current_flags | join('''')) }}'
+  status_items: "{% set ns = namespace(items=[]) %} {% for e in watched_entities %}\n
+    \ {% if current_flags[loop.index0] == '1' %}\n    {% set label = state_attr(e,
+    'friendly_name') or device_name(e) or e %}\n    {% set ns.items = ns.items + [dict(entity=e,
+    name=label, detail='Serviciu indisponibil' if e in off_entities else 'Indisponibil')]
+    %}\n  {% endif %}\n{% endfor %} {{ ns.items }}"
+actions:
+- if:
+  - condition: template
+    value_template: '{{ status_topic | trim != '''' }}'
+  then:
+  - action: mqtt.publish
+    continue_on_error: true
+    data:
+      topic: '{{ status_topic | trim }}'
+      retain: true
+      qos: 1
+      payload: '{{ dict(count=status_items | length, items=status_items) | to_json
+        }}'
+- if:
+  - condition: template
+    value_template: '{{ offline_count | int(0) > 0 }}'
+  then: !input offline_actions
+- if:
+  - condition: template
+    value_template: '{{ recovered_count | int(0) > 0 }}'
+  then: !input recovery_actions
+- if:
+  - condition: template
+    value_template: '{{ states(memory_entity) != next_memory }}'
+  then:
+  - action: input_text.set_value
+    target:
+      entity_id: !input memory_entity
+    data:
+      value: '{{ next_memory }}'
+- variables:
+    reminder_helper_ready: '{{ reminder_memory_entity != '''' and reminder_memory_entity
+      != memory_entity and states(reminder_memory_entity) not in [''unknown'', ''unavailable'']
+      }}'
+    reminder_raw: '{{ states(reminder_memory_entity) if reminder_helper_ready else
+      '''' }}'
+    reminder_now: '{{ as_timestamp(now()) | int }}'
+    reminder_last: '{{ reminder_raw | int(0) }}'
+    reminder_items: "{% set ns = namespace(items=[]) %}\n{% for item in status_items
+      %}\n  {% if dependency_ready or (item.entity not in dependent_entities and item.entity
+      not in dependent_off_entities) %}\n    {% set ns.items = ns.items + [item] %}\n
+      \ {% endif %}\n{% endfor %}\n{{ ns.items }}"
+    reminder_count: '{{ reminder_items | length }}'
+    reminder_devices: "{% set ns = namespace(items=[]) %}\n{% for item in reminder_items
+      %}\n  {% set area = area_name(item.entity) %}\n  {% set title = device_name(item.entity)
+      or item.name %}\n  {% set ns.items = ns.items + ['- ' ~ title ~ (' (' ~ area
+      ~ ')' if area else '')] %}\n{% endfor %}\n{{ ns.items | join('\\n') }}"
+    reminder_phase: "{% if not reminder_enabled or not reminder_helper_ready or reminder_hours
+      | float(0) <= 0 %}\n  disabled\n{% elif status_items | length == 0 %}\n  {{
+      'reset' if reminder_raw != '0' else 'wait' }}\n{% elif reminder_count == 0 %}\n
+      \ wait\n{% elif reminder_last <= 0 or reminder_last > reminder_now or '1' not
+      in previous_flags %}\n  start\n{% elif reminder_now - reminder_last >= reminder_hours
+      | float(24) * 3600 and offline_count == 0 %}\n  send\n{% else %}\n  wait\n{%
+      endif %}"
+- if:
+  - condition: template
+    value_template: '{{ reminder_phase == ''send'' }}'
+  then: !input reminder_actions
+- if:
+  - condition: template
+    value_template: '{{ reminder_phase in [''start'', ''send'', ''reset''] }}'
+  then:
+  - action: input_text.set_value
+    target:
+      entity_id: '{{ reminder_memory_entity }}'
+    data:
+      value: '{{ ''0'' if reminder_phase == ''reset'' else reminder_now }}'

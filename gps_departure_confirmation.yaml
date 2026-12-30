@@ -1,0 +1,215 @@
+blueprint:
+  name: GPS · Confirmare la plecarea de acasă
+  description: 'Trimite ultimei persoane care a plecat, după o absență continuă, o
+    notificare cu Da, te rog / Nu. Valabilă pe Android și iOS. Anulează rularea la
+    revenire sau la pierderea stării GPS.
+
+    '
+  domain: automation
+  author: ADD Automations
+  homeassistant:
+    min_version: 2024.10.0
+  input:
+    person_one:
+      name: Prima persoană
+      selector:
+        entity:
+          domain: person
+    notify_one:
+      name: Serviciu notificare pentru prima persoană
+      description: 'Exemplu: notify.mobile_app_telefon_1'
+      selector:
+        text:
+    person_two:
+      name: A doua persoană
+      selector:
+        entity:
+          domain: person
+    notify_two:
+      name: Serviciu notificare pentru a doua persoană
+      description: 'Exemplu: notify.mobile_app_telefon_2'
+      selector:
+        text:
+    absence_delay:
+      name: Stabilizare absență (secunde)
+      default: 60
+      selector:
+        number:
+          min: 1
+          max: 1800
+          step: 1
+          unit_of_measurement: s
+          mode: box
+    answer_timeout:
+      name: Valabilitate răspuns (minute)
+      default: 60
+      selector:
+        number:
+          min: 1
+          max: 1440
+          unit_of_measurement: min
+          mode: box
+    notification_title:
+      name: Titlu notificare
+      selector:
+        text:
+    notification_message:
+      name: Mesaj notificare
+      selector:
+        text:
+          multiline: true
+    prompt_conditions:
+      name: Condiții pentru trimitere și executare
+      default: []
+      selector:
+        condition:
+    confirmed_actions:
+      name: Acțiuni după răspunsul afirmativ
+      selector:
+        action:
+mode: restart
+max_exceeded: silent
+trace:
+  stored_traces: 15
+variables:
+  person_one: !input person_one
+  notify_one: !input notify_one
+  notify_two: !input notify_two
+  notification_tag: '{{ ''ayp_gps_'' ~ this.entity_id }}'
+triggers:
+- alias: O persoană a plecat
+  trigger: state
+  entity_id:
+  - !input person_one
+  - !input person_two
+  from: home
+  not_to:
+  - home
+  - unknown
+  - unavailable
+  id: departure
+- alias: Cineva a revenit sau GPS este necunoscut
+  trigger: state
+  entity_id:
+  - !input person_one
+  - !input person_two
+  to:
+  - home
+  - unknown
+  - unavailable
+  id: cancel
+actions:
+- alias: Anulare la revenire sau poziție necunoscută
+  if:
+  - condition: trigger
+    id: cancel
+  then:
+  - parallel:
+    - action: '{{ notify_one }}'
+      continue_on_error: true
+      data:
+        message: clear_notification
+        data:
+          tag: '{{ notification_tag }}'
+    - action: '{{ notify_two }}'
+      continue_on_error: true
+      data:
+        message: clear_notification
+        data:
+          tag: '{{ notification_tag }}'
+  - stop: Absența nu mai este confirmată
+- alias: Numai o plecare reală poate declanșa solicitarea
+  condition: trigger
+  id: departure
+- alias: Ambele persoane sunt în afara casei, cu stare validă
+  condition: not
+  conditions:
+  - condition: state
+    entity_id:
+    - !input person_one
+    - !input person_two
+    state:
+    - home
+    - unknown
+    - unavailable
+    match: any
+- alias: Așteaptă perioada de stabilizare
+  delay:
+    seconds: !input absence_delay
+- alias: Verifică din nou absența
+  condition: not
+  conditions:
+  - condition: state
+    entity_id:
+    - !input person_one
+    - !input person_two
+    state:
+    - home
+    - unknown
+    - unavailable
+    match: any
+- alias: Verifică dacă este necesară acțiunea
+  condition: and
+  conditions: !input prompt_conditions
+- variables:
+    notify_target: '{{ notify_one if trigger.entity_id == person_one else notify_two
+      }}'
+    answer_yes: '{{ ''YES_'' ~ this.entity_id ~ ''_'' ~ context.id }}'
+    answer_no: '{{ ''NO_'' ~ this.entity_id ~ ''_'' ~ context.id }}'
+- alias: Notifică numai ultima persoană
+  action: '{{ notify_target }}'
+  data:
+    title: !input notification_title
+    message: !input notification_message
+    data:
+      tag: '{{ notification_tag }}'
+      actions:
+      - action: '{{ answer_yes }}'
+        title: Da, te rog
+      - action: '{{ answer_no }}'
+        title: Nu
+- alias: Așteaptă un răspuns unic acestei rulări
+  wait_for_trigger:
+  - trigger: event
+    event_type: mobile_app_notification_action
+    event_data:
+      action: '{{ answer_yes }}'
+    id: 'yes'
+  - trigger: event
+    event_type: mobile_app_notification_action
+    event_data:
+      action: '{{ answer_no }}'
+    id: 'no'
+  timeout:
+    minutes: !input answer_timeout
+  continue_on_timeout: true
+- alias: Închide notificarea după răspuns sau expirare
+  action: '{{ notify_target }}'
+  continue_on_error: true
+  data:
+    message: clear_notification
+    data:
+      tag: '{{ notification_tag }}'
+- alias: Verifică răspunsul
+  condition: template
+  value_template: '{{ wait.completed and wait.trigger is not none and wait.trigger.id
+    == ''yes'' }}'
+- alias: Confirmă că nimeni nu a revenit înaintea comenzii
+  condition: not
+  conditions:
+  - condition: state
+    entity_id:
+    - !input person_one
+    - !input person_two
+    state:
+    - home
+    - unknown
+    - unavailable
+    match: any
+- alias: Verifică dacă mai este necesară acțiunea
+  condition: and
+  conditions: !input prompt_conditions
+- alias: Execută numai acțiunile confirmate
+  choose:
+  - conditions: []
+    sequence: !input confirmed_actions

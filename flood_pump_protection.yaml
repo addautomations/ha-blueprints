@@ -1,0 +1,128 @@
+blueprint:
+  name: Flood & Pump Protection
+  description: "**Version: v2026.11.2**\n\n- \U0001F4A7 **Flood detection** triggers
+    when the selected water-leak sensor or sensor group changes to `on`.\n- \U0001F6D1
+    **Automatic pump shutdown** switches off the selected pump immediately when water
+    is detected.\n- ✅ **Shutdown confirmation** waits up to 10 seconds for the pump
+    to report `off`; if confirmation fails, the alert explicitly asks for an immediate
+    check.\n- \U0001F4E4 **Persistent dashboard status** (optional) writes `Oprire
+    confirmată` or `Oprire neconfirmată` to an `input_select` helper, enabling a persistent
+    floor plan warning until it is acknowledged or reset externally.\n- \U0001F514
+    **Custom notifications** expose `alert_title`, `alert_message`, `pump_confirmed`
+    and `wet_sensors` for messages that identify the affected sensors and shutdown
+    result.\n- \U0001F4F1 **Tablet & display actions** (optional) can wake a wall
+    tablet, dismiss its screensaver or play a warning sound in parallel with notifications.\n\n\U0001F517
+    **GitHub repository:** [addautomations/ha-blueprints](https://github.com/addautomations/ha-blueprints)"
+  domain: automation
+  author: addautomations
+  input:
+    detection:
+      name: Flood protection
+      icon: mdi:water-alert
+      input:
+        flood_sensor:
+          name: Flood or water-leak sensor
+          description: Select the binary sensor that becomes 'on' when water is detected.
+            A binary-sensor group can be used to protect several rooms.
+          selector:
+            entity:
+              filter:
+              - domain:
+                - binary_sensor
+              multiple: false
+              reorder: false
+        pump:
+          name: Pump power switch
+          description: Select the switch that powers the pump. The automation turns
+            it off immediately when the selected flood sensor changes to 'on'.
+          selector:
+            entity:
+              filter:
+              - domain:
+                - switch
+              multiple: false
+              reorder: false
+    notifications:
+      name: Notification actions
+      icon: mdi:bell-outline
+      input:
+        notify_actions:
+          name: Notification actions (optional)
+          description: Actions executed after the pump shutdown attempt. Use the variables
+            alert_title, alert_message, pump_confirmed and wet_sensors in message
+            templates. The supplied notification message can be written in Romanian.
+          default: []
+          selector:
+            action: {}
+        display_actions:
+          name: Tablet or display actions (optional)
+          description: Optional actions to wake a wall tablet, dismiss its screensaver
+            or play an alert. These run in parallel with notification actions.
+          default: []
+          selector:
+            action: {}
+    dashboard:
+      name: Status output
+      icon: mdi:view-dashboard-outline
+      collapsed: true
+      input:
+        status_output:
+          name: Persistent pump status helper (optional)
+          description: Select an input_select helper containing the exact options
+            "Oprire confirmată" (shutdown confirmed) and "Oprire neconfirmată" (shutdown
+            not confirmed). These existing option values are required by the floor
+            plan. Leave empty to disable persistent dashboard status.
+          default: ''
+          selector:
+            entity:
+              filter:
+              - domain:
+                - input_select
+              multiple: false
+              reorder: false
+triggers:
+- trigger: state
+  entity_id: !input flood_sensor
+  to: 'on'
+variables:
+  flood_sensor: !input flood_sensor
+  pump: !input pump
+  status_output: !input status_output
+actions:
+- alias: Turn off pump
+  action: switch.turn_off
+  target:
+    entity_id: !input pump
+  continue_on_error: true
+- alias: Wait for pump shutdown confirmation
+  wait_template: '{{ is_state(pump, ''off'') }}'
+  timeout: 00:00:10
+  continue_on_timeout: true
+- variables:
+    pump_confirmed: '{{ is_state(pump, ''off'') }}'
+    wet_sensors: '{{ expand(flood_sensor) | selectattr(''state'', ''eq'', ''on'')
+      | map(attribute=''name'') | join('', '') }}'
+    alert_title: "{{ '\U0001F4A7 Inundație detectată · Pompa oprită' if pump_confirmed
+      else '\U0001F6A8 Inundație detectată · Verifică pompa' }}"
+    alert_message: '{{ ''Pompa de apă a fost oprită.'' if pump_confirmed else ''Oprirea
+      pompei de apă nu a fost confirmată. Verifică pompa imediat.'' }}{{ ''\n'' }}Senzori:{{
+      ''\n'' }}- {{ wet_sensors | replace('', '', ''\n- '') if wet_sensors else ''Grup
+      senzori apă'' }}'
+- alias: Update persistent dashboard status
+  if:
+  - condition: template
+    value_template: '{{ status_output != '''' }}'
+  then:
+  - action: input_select.select_option
+    target:
+      entity_id: '{{ status_output }}'
+    data:
+      option: '{{ ''Oprire confirmată'' if pump_confirmed else ''Oprire neconfirmată''
+        }}'
+    continue_on_error: true
+- parallel:
+  - alias: Send notifications
+    sequence: !input notify_actions
+  - alias: Signal tablet or display
+    sequence: !input display_actions
+mode: single

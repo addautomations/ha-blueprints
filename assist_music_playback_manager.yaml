@@ -1,0 +1,1158 @@
+blueprint:
+  name: Assist - Music Playback Manager
+  description: "**Version: v2026.12.6**\n\n\U0001F399️ **Your assistant speaks. Your
+    music takes a break.**\n\nGive your voice assistant the stage without losing the
+    rhythm. Connect Assist to your external audio system for clear responses and smooth
+    music recovery.\n\n- ⏸️ **Smart pause & resume** — pause music when Assist listens
+    and resume when the response finishes.\n- \U0001F50A **Clear voice responses**
+    — adjustable TTS volume, even when music is idle or paused.\n- \U0001F3B5 **Smooth
+    comeback** — optional fade-in to the original music volume.\n- \U0001F500 **Native
+    audio fallback** — support an alternative player for the same audio system and
+    selected native sources.\n- \U0001F514 **Instant wake-word feedback** — use the
+    satellite's built-in chime, mute its speaker during external TTS, then rearm it
+    for the next command.*\n- \U0001F504 **Spotify Connect recovery** — optional recovery
+    from suspected stale playback states.\n- \U0001F6E1️ **Smart safeguards** — checks
+    for manual volume and source changes, with adjustable timing.\n\n**Getting started:**
+    Home Assistant 2026.7+, an Assist satellite, a compatible external media player
+    and Mic to MediaPlayer (or a compatible TTS pipeline status sensor). Select the
+    entities and enable the optional features that suit your setup. External TTS routing
+    must already be configured.\n\n\\* **Voice Preview Edition:** Our reference setup
+    uses the local speaker for the wake chime and an external audio system for TTS.
+    An optional ESPHome customization hides the red speaker-mute LED while preserving
+    microphone-mute and error indicators. Enable Wake sound and initially unmute the
+    local speaker at your chosen wake volume.\n\n**Good to know:** Validate source
+    controls and timing on your hardware. One automation per satellite and audio system;
+    coordinated multiroom playback is not included. Voice music commands can conflict
+    with auto-resume. Interrupted or timed-out runs may require manually rearming
+    the local speaker.\n\n**Made by ADD Automations.**"
+  domain: automation
+  author: addautomations
+  homeassistant:
+    min_version: 2026.7.0
+  input:
+    devices:
+      name: Devices
+      icon: mdi:speaker-multiple
+      input:
+        assist_satellite:
+          name: Assist satellite
+          description: Assist satellite whose listening event starts audio coordination.
+          selector:
+            entity:
+              domain:
+              - assist_satellite
+              multiple: false
+              reorder: false
+        music_player:
+          name: Music player
+          description: Primary external playback entity; supports pause, resume, volume
+            control and source reporting.
+          selector:
+            entity:
+              domain:
+              - media_player
+              multiple: false
+              reorder: false
+        tts_status_sensor:
+          name: TTS pipeline status
+          description: External TTS pipeline status sensor exposing the pipeline_state
+            attribute (idle, listening, processing, responding or error).
+          selector:
+            entity:
+              domain:
+              - sensor
+              multiple: false
+              reorder: false
+        fallback_player:
+          name: Native fallback player
+          description: Optional alternative media player for the same audio system,
+            selected when the primary is idle and the alternative is playing an allowed
+            source.
+          default: ''
+          selector:
+            entity:
+              domain:
+              - media_player
+              multiple: false
+              reorder: false
+        fallback_sources:
+          name: Allowed native sources
+          description: Exact source attribute values allowed for native Pause/Resume.
+            Enable only sources that support reliable pause and resume on your hardware.
+            Wifi may represent native network playback, not the physical network connection.
+          default:
+          - Wifi
+          selector:
+            select:
+              options:
+              - Wifi
+              - Bluetooth
+              - Optical
+              - Line In
+              - USB DAC
+              - other
+              multiple: true
+              custom_value: true
+              sort: false
+    audio:
+      name: Audio settings
+      icon: mdi:volume-high
+      input:
+        announcement_volume:
+          name: Announcement volume
+          description: Target volume for the external TTS response.
+          default: 70
+          selector:
+            number:
+              min: 1.0
+              max: 100.0
+              step: 1.0
+              unit_of_measurement: '%'
+              mode: box
+        announcement_volume_helper:
+          name: TTS volume helper (optional)
+          description: Percentage read at the start of each announcement. The fixed
+            volume is used when unavailable.
+          default: ''
+          selector:
+            entity:
+              filter:
+              - domain: input_number
+        fade_in_enabled:
+          name: Fade in music
+          description: 'Restore the original music volume gradually after resume:
+            three steps on the primary player or two confirmed steps on the native
+            fallback.'
+          default: true
+          selector:
+            boolean: {}
+        spotify_recovery_enabled:
+          name: Spotify Connect stale-playing recovery
+          description: Attempt recovery of suspected stale Spotify Connect playing
+            states on the primary player when the playback fingerprint still matches.
+          default: true
+          selector:
+            boolean: {}
+        idle_silence_url:
+          name: Local 17.83 second silent WAV for idle LinkPlay speakers
+          description: Leave empty to disable preparation during listening.
+          default: ''
+          selector:
+            text: {}
+        quiet_volume_enabled:
+          name: Manage TTS volume when not playing
+          description: Temporarily adjust and restore external TTS volume while the
+            audio system is idle or paused, with optional silent playback. Disabled
+            by default.
+          default: false
+          selector:
+            boolean: {}
+        quiet_volume_sources:
+          name: Allowed native sources for idle/paused TTS
+          description: Native volume-only control is allowed on these exact source
+            values when both players are idle or paused. Does not enable Pause/Resume
+            for these sources.
+          default:
+          - Wifi
+          selector:
+            select:
+              options:
+              - Wifi
+              - other
+              - Bluetooth
+              - Optical
+              - Line In
+              - USB DAC
+              multiple: true
+              custom_value: true
+              sort: false
+    timings:
+      name: Timing and safeguards
+      icon: mdi:timer-cog-outline
+      collapsed: true
+      input:
+        pause_timeout:
+          name: Pause confirmation timeout
+          description: Stop without changing volume if Pause is not confirmed.
+          default: 2
+          selector:
+            number:
+              min: 0.5
+              max: 10.0
+              step: 0.5
+              unit_of_measurement: s
+              mode: box
+        pause_stabilization_ms:
+          name: Pause stabilization
+          description: Minimum confirmed pause before raising volume at the start
+            of TTS. Early responses retain the music volume.
+          default: 2000
+          selector:
+            number:
+              min: 0.0
+              max: 5000.0
+              step: 50.0
+              unit_of_measurement: ms
+              mode: box
+        tts_timeout:
+          name: TTS safety timeout
+          description: Maximum wait for satellite and external TTS completion. The
+            native wake speaker remains muted if this wait expires; playback recovery
+            depends on the selected branch.
+          default: 720
+          selector:
+            number:
+              min: 30.0
+              max: 1200.0
+              step: 1.0
+              unit_of_measurement: s
+              mode: box
+        resume_wait_ms:
+          name: Resume fade-in wait
+          description: Wait for playing or source change, up to this limit, before
+            starting the fade-in.
+          default: 2100
+          selector:
+            number:
+              min: 0.0
+              max: 10000.0
+              step: 50.0
+              unit_of_measurement: ms
+              mode: box
+        spotify_resume_wait_ms:
+          name: Spotify Connect resume timeout
+          description: Start the fade as soon as the primary player reports playing
+            on Spotify Connect.
+          default: 3500
+          selector:
+            number:
+              min: 0.0
+              max: 10000.0
+              step: 50.0
+              unit_of_measurement: ms
+              mode: box
+        resume_stabilization_ms:
+          name: Initial playback hold
+          description: Hold the primary player at half volume before the first increase
+            except on Spotify Connect.
+          default: 3000
+          selector:
+            number:
+              min: 0
+              max: 5000
+              step: 50
+              unit_of_measurement: ms
+              mode: box
+        fade_step_ms:
+          name: Fade-in step interval
+          description: Interval between fade-in volume steps; the native fallback
+            also waits for reported volume confirmation.
+          default: 500
+          selector:
+            number:
+              min: 50.0
+              max: 1000.0
+              step: 50.0
+              unit_of_measurement: ms
+              mode: box
+    wake_sound:
+      name: Native wake sound (optional)
+      icon: mdi:bell-ring-outline
+      collapsed: true
+      input:
+        native_wake_enabled:
+          name: Enable native wake sound management
+          description: Use the local satellite speaker for its built-in wake-word
+            chime, mute it during the response and rearm it after external TTS. Enable
+            the satellite's native Wake sound separately. Requires working external
+            TTS playback.
+          default: false
+          selector:
+            boolean: {}
+        satellite_media_player:
+          name: Satellite speaker
+          description: Local speaker media player of the selected Assist satellite,
+            not the primary or fallback external player.
+          default: ''
+          selector:
+            entity:
+              domain:
+              - media_player
+              multiple: false
+              reorder: false
+        native_wake_volume:
+          name: Native wake sound volume
+          description: Local speaker volume to restore after a completed pipeline.
+            Initially set the speaker to this volume and unmute it while idle.
+          default: 70
+          selector:
+            number:
+              min: 1.0
+              max: 100.0
+              step: 1.0
+              unit_of_measurement: '%'
+              mode: box
+        native_wake_mute_delay_ms:
+          name: Maximum wake sound window
+          description: Maximum time allowed for the native activation chime after
+            listening begins. Mute sooner if listening ends or processing begins;
+            choose a suitable interval for your satellite.
+          default: 1500
+          selector:
+            number:
+              min: 0.0
+              max: 3000.0
+              step: 50.0
+              unit_of_measurement: ms
+              mode: box
+variables:
+  primary_player: !input music_player
+  fallback_player: !input fallback_player
+  fallback_sources: !input fallback_sources
+  player_entity: '{% if is_state(primary_player, ''playing'') %}{{ primary_player
+    }}{% elif is_state(primary_player, ''idle'') and fallback_player and fallback_player
+    != primary_player and is_state(fallback_player, ''playing'') and state_attr(fallback_player,
+    ''source'') in fallback_sources %}{{ fallback_player }}{% else %}{{ primary_player
+    }}{% endif %}'
+  using_fallback: '{{ player_entity != primary_player }}'
+  satellite_entity: !input assist_satellite
+  tts_status_entity: !input tts_status_sensor
+  spotify_wait_ms: !input spotify_resume_wait_ms
+  primary_wait_ms: !input resume_wait_ms
+  pause_min_ms: !input pause_stabilization_ms
+  announcement_fixed: !input announcement_volume
+  announcement_helper: !input announcement_volume_helper
+  announcement_volume_pct: '{{ states(announcement_helper) | float(announcement_fixed
+    | float(70)) if announcement_helper else announcement_fixed | float(70) }}'
+  spotify_recovery_requested: !input spotify_recovery_enabled
+  spotify_recovery_enabled: '{{ spotify_recovery_requested and not using_fallback
+    }}'
+  silence_url: !input idle_silence_url
+  quiet_volume_enabled: !input quiet_volume_enabled
+  quiet_volume_sources: !input quiet_volume_sources
+  quiet_player: '{{ fallback_player if fallback_player else primary_player }}'
+  manage_active_playback: '{{ is_state(player_entity, ''playing'') and state_attr(player_entity,
+    ''is_volume_muted'') == false and (not using_fallback or (is_state(primary_player,
+    ''idle'') and state_attr(player_entity, ''source'') in fallback_sources and state_attr(player_entity,
+    ''volume_level'') is number)) }}'
+  manage_quiet_volume: '{{ not manage_active_playback and (quiet_volume_enabled and
+    states(primary_player) in [''idle'', ''paused''] and state_attr(primary_player,
+    ''is_volume_muted'') == false and (not fallback_player or (states(fallback_player)
+    in [''idle'', ''paused''] and state_attr(fallback_player, ''is_volume_muted'')
+    == false and (state_attr(fallback_player, ''source'') in quiet_volume_sources
+    or (state_attr(fallback_player, ''source'') is none and is_state(primary_player,
+    ''idle'') and state_attr(primary_player, ''group_members'') in [[], [primary_player]]
+    and is_state(fallback_player, ''idle'') and state_attr(fallback_player, ''group_members'')
+    in [[], [fallback_player]])))) and state_attr(quiet_player, ''is_volume_muted'')
+    == false and state_attr(quiet_player, ''volume_level'') is number and 0 <= state_attr(quiet_player,
+    ''volume_level'') <= 1) }}'
+  native_wake_requested: !input native_wake_enabled
+  native_wake_player: !input satellite_media_player
+  native_wake_volume_pct: !input native_wake_volume
+  manage_native_wake: '{{ native_wake_requested and native_wake_player is string and
+    native_wake_player | length > 0 and native_wake_player != primary_player and native_wake_player
+    != fallback_player and states(native_wake_player) not in [''unavailable'', ''unknown'']
+    }}'
+triggers:
+- trigger: assist_satellite.listening
+  target:
+    entity_id: !input assist_satellite
+conditions:
+- condition: template
+  value_template: '{{ manage_active_playback or manage_quiet_volume or manage_native_wake
+    }}'
+actions:
+- alias: Run music management and native wake sound independently
+  parallel:
+  - alias: Music playback and announcement volume management
+    sequence:
+    - if:
+      - condition: template
+        value_template: '{{ manage_active_playback or manage_quiet_volume }}'
+      then:
+      - alias: Prepare idle audio or manage paused volume
+        if:
+        - condition: template
+          value_template: '{{ manage_quiet_volume }}'
+        then:
+        - alias: Prepare idle Arylic with missing source before voice playback
+          if:
+          - condition: template
+            value_template: '{{ fallback_player and state_attr(fallback_player, ''source'')
+              is none and ''Wifi'' in (state_attr(fallback_player, ''source_list'')
+              or []) and ''Wifi'' in quiet_volume_sources and is_state(primary_player,
+              ''idle'') and state_attr(primary_player, ''group_members'') in [[],
+              [primary_player]] and state_attr(primary_player, ''is_volume_muted'')
+              == false and is_state(fallback_player, ''idle'') and state_attr(fallback_player,
+              ''group_members'') in [[], [fallback_player]] and state_attr(fallback_player,
+              ''is_volume_muted'') == false }}'
+          then:
+          - action: media_player.select_source
+            continue_on_error: true
+            target:
+              entity_id: '{{ fallback_player }}'
+            data:
+              source: Wifi
+        - alias: Capture current amplifier volume and source
+          variables:
+            quiet_original_volume: '{{ state_attr(quiet_player, ''volume_level'')
+              | float(-1) }}'
+            quiet_original_source: '{{ state_attr(quiet_player, ''source'') }}'
+            quiet_target_volume: '{{ (announcement_volume_pct | float(70)) / 100 }}'
+        - if:
+          - condition: template
+            value_template: '{{ not ((quiet_volume_enabled and states(primary_player)
+              in [''idle'', ''paused''] and state_attr(primary_player, ''is_volume_muted'')
+              == false and (not fallback_player or (states(fallback_player) in [''idle'',
+              ''paused''] and state_attr(fallback_player, ''is_volume_muted'') ==
+              false and (state_attr(fallback_player, ''source'') in quiet_volume_sources
+              or (state_attr(fallback_player, ''source'') is none and is_state(primary_player,
+              ''idle'') and state_attr(primary_player, ''group_members'') in [[],
+              [primary_player]] and is_state(fallback_player, ''idle'') and state_attr(fallback_player,
+              ''group_members'') in [[], [fallback_player]])))) and state_attr(quiet_player,
+              ''is_volume_muted'') == false and state_attr(quiet_player, ''volume_level'')
+              is number and 0 <= state_attr(quiet_player, ''volume_level'') <= 1)
+              and (state_attr(quiet_player, ''source'') == quiet_original_source or
+              (fallback_player and quiet_original_source is none and state_attr(fallback_player,
+              ''source'') in quiet_volume_sources and is_state(primary_player, ''idle'')
+              and state_attr(primary_player, ''group_members'') in [[], [primary_player]]
+              and is_state(fallback_player, ''idle'') and state_attr(fallback_player,
+              ''group_members'') in [[], [fallback_player]]))) or not (((state_attr(quiet_player,
+              ''volume_level'') | float(-1)) - (quiet_original_volume | float)) |
+              abs < 0.011) }}'
+          then:
+          - stop: Quiet playback state, source or volume changed; no volume change
+        - alias: Start local silence during listening without blocking voice dispatch
+          if:
+          - condition: template
+            value_template: "{{ silence_url and fallback_player and quiet_player !=
+              primary_player and\n   is_state(quiet_player, 'idle') and states(satellite_entity)
+              in ['listening', 'processing'] and\n   is_state(primary_player, 'idle')
+              and state_attr(primary_player, 'group_members') in [[], [primary_player]]
+              and state_attr(quiet_player, 'group_members') in [[], [quiet_player]]
+              and state_attr(primary_player, 'is_volume_muted') == false and state_attr(quiet_player,
+              'is_volume_muted') == false and (state_attr(quiet_player, 'source')
+              is none or state_attr(quiet_player, 'source') in quiet_volume_sources)
+              }}"
+          then:
+          - variables:
+              silence_started: '{{ as_timestamp(now()) }}'
+          - action: media_player.play_media
+            continue_on_error: true
+            target:
+              entity_id: '{{ quiet_player }}'
+            data:
+              media_content_id: '{{ silence_url }}'
+              media_content_type: music
+              announce: false
+          - if:
+            - condition: template
+              value_template: "{{ is_state(primary_player, 'idle') and state_attr(primary_player,
+                'group_members') in [[], [primary_player]] and state_attr(quiet_player,
+                'group_members') in [[], [quiet_player]] and state_attr(primary_player,
+                'is_volume_muted') == false and state_attr(quiet_player, 'is_volume_muted')
+                == false and (state_attr(quiet_player, 'source') is none or state_attr(quiet_player,
+                'source') in quiet_volume_sources) and states(quiet_player) in ['idle','buffering','playing']\n
+                \  and (state_attr(quiet_player, 'volume_level') | float(-1) - quiet_original_volume)
+                | abs < 0.011\n   and quiet_original_volume != quiet_target_volume
+                }}"
+            then:
+            - action: media_player.volume_set
+              continue_on_error: true
+              target:
+                entity_id: '{{ quiet_player }}'
+              data:
+                volume_level: '{{ quiet_target_volume }}'
+          - alias: Refresh LinkPlay during speech recognition only if still buffering
+            if:
+            - condition: template
+              value_template: '{{ is_state(quiet_player, ''buffering'') and is_state(primary_player,
+                ''idle'') }}'
+            then:
+            - action: homeassistant.update_entity
+              continue_on_error: true
+              target:
+                entity_id: '{{ quiet_player }}'
+          - wait_template: '{{ is_state(satellite_entity, ''idle'') and state_attr(tts_status_entity,
+              ''pipeline_state'') in [''idle'',''error''] }}'
+            timeout:
+              seconds: !input tts_timeout
+            continue_on_timeout: true
+          - if:
+            - condition: template
+              value_template: "{{ is_state(primary_player, 'idle') and state_attr(primary_player,
+                'group_members') in [[], [primary_player]] and state_attr(quiet_player,
+                'group_members') in [[], [quiet_player]] and state_attr(primary_player,
+                'is_volume_muted') == false and state_attr(quiet_player, 'is_volume_muted')
+                == false and (state_attr(quiet_player, 'source') is none or state_attr(quiet_player,
+                'source') in quiet_volume_sources) and (states(quiet_player) in ['idle','buffering']
+                or (is_state(quiet_player, 'playing') and state_attr(quiet_player,
+                'media_duration') == 17 and state_attr(quiet_player, 'source') ==
+                'Wifi' and as_timestamp(states[quiet_player].last_changed) >= silence_started
+                and as_timestamp(now()) - silence_started < 20))\n   and quiet_original_volume
+                != quiet_target_volume\n   and (state_attr(quiet_player, 'volume_level')
+                | float(-1) - quiet_target_volume) | abs < 0.011 }}"
+            then:
+            - action: media_player.volume_set
+              continue_on_error: true
+              target:
+                entity_id: '{{ quiet_player }}'
+              data:
+                volume_level: '{{ quiet_original_volume }}'
+          - if:
+            - condition: template
+              value_template: '{{ is_state(primary_player, ''idle'') and state_attr(primary_player,
+                ''group_members'') in [[], [primary_player]] and state_attr(quiet_player,
+                ''group_members'') in [[], [quiet_player]] and state_attr(primary_player,
+                ''is_volume_muted'') == false and state_attr(quiet_player, ''is_volume_muted'')
+                == false and (state_attr(quiet_player, ''source'') is none or state_attr(quiet_player,
+                ''source'') in quiet_volume_sources) and is_state(quiet_player, ''playing'')
+                and state_attr(quiet_player, ''media_duration'') == 17 and state_attr(quiet_player,
+                ''source'') == ''Wifi'' and as_timestamp(states[quiet_player].last_changed)
+                >= silence_started and as_timestamp(now()) - silence_started < 20
+                }}'
+            then:
+            - action: media_player.media_stop
+              continue_on_error: true
+              target:
+                entity_id: '{{ quiet_player }}'
+          - stop: Idle voice playback finished
+        - if:
+          - condition: template
+            value_template: '{{ quiet_original_volume == quiet_target_volume }}'
+          then:
+          - stop: Quiet volume already at announcement level
+        - alias: Set announcement volume without playback command
+          action: media_player.volume_set
+          target:
+            entity_id: '{{ quiet_player }}'
+          data:
+            volume_level: '{{ quiet_target_volume }}'
+        - alias: Confirm announcement volume
+          wait_template: '{{ ((quiet_volume_enabled and states(primary_player) in
+            [''idle'', ''paused''] and state_attr(primary_player, ''is_volume_muted'')
+            == false and (not fallback_player or (states(fallback_player) in [''idle'',
+            ''paused''] and state_attr(fallback_player, ''is_volume_muted'') == false
+            and (state_attr(fallback_player, ''source'') in quiet_volume_sources or
+            (state_attr(fallback_player, ''source'') is none and is_state(primary_player,
+            ''idle'') and state_attr(primary_player, ''group_members'') in [[], [primary_player]]
+            and is_state(fallback_player, ''idle'') and state_attr(fallback_player,
+            ''group_members'') in [[], [fallback_player]])))) and state_attr(quiet_player,
+            ''is_volume_muted'') == false and state_attr(quiet_player, ''volume_level'')
+            is number and 0 <= state_attr(quiet_player, ''volume_level'') <= 1) and
+            (state_attr(quiet_player, ''source'') == quiet_original_source or (fallback_player
+            and quiet_original_source is none and state_attr(fallback_player, ''source'')
+            in quiet_volume_sources and is_state(primary_player, ''idle'') and state_attr(primary_player,
+            ''group_members'') in [[], [primary_player]] and is_state(fallback_player,
+            ''idle'') and state_attr(fallback_player, ''group_members'') in [[], [fallback_player]])))
+            and (((state_attr(quiet_player, ''volume_level'') | float(-1)) - (quiet_target_volume
+            | float)) | abs < 0.011) }}'
+          timeout:
+            seconds: 3
+          continue_on_timeout: true
+        - alias: Record volume confirmation for trace
+          variables:
+            quiet_volume_confirmed: '{{ wait.completed }}'
+        - alias: Wait for satellite and TTS completion
+          wait_template: '{{ is_state(satellite_entity, ''idle'') and state_attr(tts_status_entity,
+            ''pipeline_state'') in [''idle'', ''error''] }}'
+          timeout:
+            seconds: !input tts_timeout
+          continue_on_timeout: true
+        - if:
+          - condition: template
+            value_template: '{{ not wait.completed or not ((quiet_volume_enabled and
+              states(primary_player) in [''idle'', ''paused''] and state_attr(primary_player,
+              ''is_volume_muted'') == false and (not fallback_player or (states(fallback_player)
+              in [''idle'', ''paused''] and state_attr(fallback_player, ''is_volume_muted'')
+              == false and (state_attr(fallback_player, ''source'') in quiet_volume_sources
+              or (state_attr(fallback_player, ''source'') is none and is_state(primary_player,
+              ''idle'') and state_attr(primary_player, ''group_members'') in [[],
+              [primary_player]] and is_state(fallback_player, ''idle'') and state_attr(fallback_player,
+              ''group_members'') in [[], [fallback_player]])))) and state_attr(quiet_player,
+              ''is_volume_muted'') == false and state_attr(quiet_player, ''volume_level'')
+              is number and 0 <= state_attr(quiet_player, ''volume_level'') <= 1)
+              and (state_attr(quiet_player, ''source'') == quiet_original_source or
+              (fallback_player and quiet_original_source is none and state_attr(fallback_player,
+              ''source'') in quiet_volume_sources and is_state(primary_player, ''idle'')
+              and state_attr(primary_player, ''group_members'') in [[], [primary_player]]
+              and is_state(fallback_player, ''idle'') and state_attr(fallback_player,
+              ''group_members'') in [[], [fallback_player]]))) or not (((state_attr(quiet_player,
+              ''volume_level'') | float(-1)) - (quiet_target_volume | float)) | abs
+              < 0.011) }}'
+          then:
+          - stop: Quiet TTS not confirmed complete or playback/source/volume changed;
+              leave current volume
+        - alias: Restore original volume without resume
+          action: media_player.volume_set
+          target:
+            entity_id: '{{ quiet_player }}'
+          data:
+            volume_level: '{{ quiet_original_volume }}'
+        - alias: Confirm original volume
+          wait_template: '{{ ((quiet_volume_enabled and states(primary_player) in
+            [''idle'', ''paused''] and state_attr(primary_player, ''is_volume_muted'')
+            == false and (not fallback_player or (states(fallback_player) in [''idle'',
+            ''paused''] and state_attr(fallback_player, ''is_volume_muted'') == false
+            and (state_attr(fallback_player, ''source'') in quiet_volume_sources or
+            (state_attr(fallback_player, ''source'') is none and is_state(primary_player,
+            ''idle'') and state_attr(primary_player, ''group_members'') in [[], [primary_player]]
+            and is_state(fallback_player, ''idle'') and state_attr(fallback_player,
+            ''group_members'') in [[], [fallback_player]])))) and state_attr(quiet_player,
+            ''is_volume_muted'') == false and state_attr(quiet_player, ''volume_level'')
+            is number and 0 <= state_attr(quiet_player, ''volume_level'') <= 1) and
+            (state_attr(quiet_player, ''source'') == quiet_original_source or (fallback_player
+            and quiet_original_source is none and state_attr(fallback_player, ''source'')
+            in quiet_volume_sources and is_state(primary_player, ''idle'') and state_attr(primary_player,
+            ''group_members'') in [[], [primary_player]] and is_state(fallback_player,
+            ''idle'') and state_attr(fallback_player, ''group_members'') in [[], [fallback_player]])))
+            and (((state_attr(quiet_player, ''volume_level'') | float(-1)) - (quiet_original_volume
+            | float)) | abs < 0.011) }}'
+          timeout:
+            seconds: 3
+          continue_on_timeout: true
+        - if:
+          - condition: template
+            value_template: '{{ not wait.completed }}'
+          then:
+          - stop: Quiet original volume not confirmed
+        - stop: Quiet TTS volume restored; no playback command
+      - variables:
+          original_volume: '{{ state_attr(player_entity,''volume_level'') | float(0)
+            }}'
+          original_source: '{{ state_attr(player_entity,''source'') }}'
+          announcement_volume: '{{ (announcement_volume_pct | float(70)) / 100 }}'
+          fade_in_enabled: !input fade_in_enabled
+          original_title: '{{ state_attr(player_entity,''media_title'') }}'
+          original_artist: '{{ state_attr(player_entity,''media_artist'') }}'
+          original_content_id: '{{ state_attr(player_entity,''media_content_id'')
+            }}'
+      - action: media_player.media_pause
+        target:
+          entity_id: '{{ player_entity }}'
+      - wait_template: '{{ state_attr(player_entity, ''source'') == original_source
+          and state_attr(player_entity, ''media_title'') == original_title and state_attr(player_entity,
+          ''media_artist'') == original_artist and state_attr(player_entity, ''media_content_id'')
+          == original_content_id and (is_state(player_entity, ''paused'') or (is_state(player_entity,
+          ''idle'') and (original_title is string and original_title | length > 0
+          or original_content_id is string and original_content_id | length > 0)))
+          and (not using_fallback or (is_state(primary_player, ''idle'') and is_state(player_entity,
+          ''paused'') and state_attr(player_entity, ''source'') == original_source
+          and state_attr(player_entity, ''media_title'') == original_title and state_attr(player_entity,
+          ''media_artist'') == original_artist and state_attr(player_entity, ''media_content_id'')
+          == original_content_id)) }}'
+        timeout:
+          seconds: !input pause_timeout
+        continue_on_timeout: true
+      - if:
+        - condition: template
+          value_template: '{{ not wait.completed }}'
+        then:
+        - stop: Pause not confirmed; leave volume unchanged
+      - alias: Capture confirmed pause state and position fingerprint
+        variables:
+          pause_snapshot: '{% set p = states[player_entity] %}{{ {''state'': p.state,
+            ''position'': p.attributes.get(''media_position''), ''position_updated_at'':
+            as_timestamp(p.attributes.get(''media_position_updated_at''), 0), ''changed_at'':
+            as_timestamp(p.last_changed, 0)} }}'
+      - if:
+        - condition: template
+          value_template: '{{ (original_volume | float) < (announcement_volume | float)
+            }}'
+        then:
+        - alias: Wait for external speech preparation or end without a response
+          wait_template: "{{ state_attr(tts_status_entity, 'pipeline_state') in ['responding',
+            'idle', 'error']\n   or states(tts_status_entity) in ['unknown', 'unavailable']\n
+            \  or states(satellite_entity) in ['idle', 'unknown', 'unavailable'] }}"
+          timeout:
+            seconds: 30
+          continue_on_timeout: true
+        alias: Defer any volume increase until TTS preparation
+      - alias: Continue only if pause is intact or Spotify reports suspected stale
+          playing
+        condition: or
+        conditions:
+        - condition: and
+          conditions:
+          - condition: template
+            value_template: '{{ states(player_entity) in ["paused","idle"] and (not
+              using_fallback or is_state(primary_player, ''idle'')) }}'
+          - condition: template
+            value_template: '{{ state_attr(player_entity, ''source'') == original_source
+              and state_attr(player_entity, ''media_title'') == original_title and
+              state_attr(player_entity, ''media_artist'') == original_artist and state_attr(player_entity,
+              ''media_content_id'') == original_content_id and (is_state(player_entity,
+              ''paused'') or (is_state(player_entity, ''idle'') and (original_title
+              is string and original_title | length > 0 or original_content_id is
+              string and original_content_id | length > 0))) }}'
+          - condition: template
+            value_template: '{{ (not using_fallback or (is_state(primary_player, ''idle'')
+              and is_state(player_entity, ''paused'') and state_attr(player_entity,
+              ''source'') == original_source and state_attr(player_entity, ''media_title'')
+              == original_title and state_attr(player_entity, ''media_artist'') ==
+              original_artist and state_attr(player_entity, ''media_content_id'')
+              == original_content_id)) }}'
+        - condition: template
+          value_template: '{% set p = states[player_entity] %}{{ spotify_recovery_enabled
+            and original_source == ''Spotify Connect'' and pause_snapshot.state ==
+            ''paused'' and original_title is string and original_title | length >
+            0 and p.state == ''playing'' and p.attributes.get(''source'') == original_source
+            and p.attributes.get(''media_title'') == original_title and p.attributes.get(''media_artist'')
+            == original_artist and p.attributes.get(''media_content_id'') == original_content_id
+            and pause_snapshot.position is number and pause_snapshot.position_updated_at
+            > 0 and p.attributes.get(''media_position'') == pause_snapshot.position
+            and as_timestamp(p.attributes.get(''media_position_updated_at''), 0) ==
+            pause_snapshot.position_updated_at and 0 <= as_timestamp(p.last_changed,
+            0) - pause_snapshot.changed_at <= 1.0 }}'
+      - alias: Check whether announcement still owns the original volume
+        variables:
+          announcement_volume_owned: "{% set volume = state_attr(player_entity, 'volume_level')
+            %} {% set raising = (announcement_volume | float) > (original_volume |
+            float) %} {% set p = states[player_entity] %} {{ volume is number and
+            ((volume - (original_volume | float)) | abs < 0.025)\n   and (not raising
+            or (\n     wait.completed and state_attr(tts_status_entity, 'pipeline_state')
+            == 'responding'\n     and states(satellite_entity) in ['processing', 'responding']\n
+            \    and p.state in ['paused', 'idle']\n     and as_timestamp(p.last_changed,
+            0) == pause_snapshot.changed_at\n     and (as_timestamp(now()) - pause_snapshot.changed_at)
+            * 1000 >= (pause_min_ms | float)\n   )) }}"
+      - alias: Set announcement volume only if not changed manually after pause
+        if:
+        - condition: template
+          value_template: '{{ announcement_volume_owned }}'
+        then:
+        - action: media_player.volume_set
+          target:
+            entity_id: '{{ player_entity }}'
+          data:
+            volume_level: '{{ announcement_volume }}'
+      - alias: Wait for satellite and native HTTP announcement to finish
+        wait_template: '{{ states(satellite_entity) in [''idle'', ''unavailable'',
+          ''unknown''] and (state_attr(tts_status_entity, ''pipeline_state'') in [''idle'',
+          ''error''] or states(tts_status_entity) in [''unavailable'', ''unknown''])
+          }}'
+        timeout:
+          seconds: !input tts_timeout
+        continue_on_timeout: true
+      - if:
+        - condition: template
+          value_template: '{{ state_attr(player_entity, ''source'') == original_source
+            and (pause_snapshot.state != ''idle'' or (state_attr(player_entity, ''source'')
+            == original_source and state_attr(player_entity, ''media_title'') == original_title
+            and state_attr(player_entity, ''media_artist'') == original_artist and
+            state_attr(player_entity, ''media_content_id'') == original_content_id
+            and (original_title is string and original_title | length > 0 or original_content_id
+            is string and original_content_id | length > 0))) }}'
+        - condition: template
+          value_template: '{{ states(player_entity) in ["paused","idle"] and (not
+            using_fallback or is_state(primary_player, ''idle'')) }}'
+        - condition: template
+          value_template: '{{ (not using_fallback or (is_state(primary_player, ''idle'')
+            and is_state(player_entity, ''paused'') and state_attr(player_entity,
+            ''source'') == original_source and state_attr(player_entity, ''media_title'')
+            == original_title and state_attr(player_entity, ''media_artist'') == original_artist
+            and state_attr(player_entity, ''media_content_id'') == original_content_id))
+            and (not using_fallback or wait.completed) }}'
+        then:
+        - alias: Fade in music when announcement still owns volume
+          if:
+          - condition: template
+            value_template: '{{ announcement_volume_owned }}'
+          - condition: template
+            value_template: '{{ fade_in_enabled }}'
+          - condition: template
+            value_template: '{{ ((state_attr(player_entity,''volume_level'') | float(-1))
+              - (announcement_volume)) | abs < 0.025 }}'
+          - condition: template
+            value_template: '{{ original_volume | float(0) > 0.05 }}'
+          then:
+          - alias: Use native two-step fade or validated primary fade
+            if:
+            - condition: template
+              value_template: '{{ using_fallback }}'
+            then:
+            - alias: Native fade levels rounded to whole percentage points
+              variables:
+                native_fade_start: '{{ (original_volume * 0.6) | round(2) }}'
+                native_fade_mid: '{{ (original_volume * 0.8) | round(2) }}'
+            - alias: 'Native: lower volume before resume'
+              action: media_player.volume_set
+              target:
+                entity_id: '{{ player_entity }}'
+              data:
+                volume_level: '{{ native_fade_start }}'
+            - alias: 'Native: confirm starting volume'
+              wait_template: '{{ (is_state(primary_player, ''idle'') and state_attr(player_entity,
+                ''source'') == original_source and state_attr(player_entity, ''media_title'')
+                == original_title and state_attr(player_entity, ''media_artist'')
+                == original_artist and state_attr(player_entity, ''media_content_id'')
+                == original_content_id and state_attr(player_entity, ''is_volume_muted'')
+                == false) and states(player_entity) in ["paused"] and (((state_attr(player_entity,
+                ''volume_level'') | float(-1)) - (native_fade_start | float)) | abs
+                < 0.011) }}'
+              timeout:
+                seconds: 3
+              continue_on_timeout: true
+            - if:
+              - condition: template
+                value_template: '{{ not wait.completed or not ((is_state(primary_player,
+                  ''idle'') and state_attr(player_entity, ''source'') == original_source
+                  and state_attr(player_entity, ''media_title'') == original_title
+                  and state_attr(player_entity, ''media_artist'') == original_artist
+                  and state_attr(player_entity, ''media_content_id'') == original_content_id
+                  and state_attr(player_entity, ''is_volume_muted'') == false) and
+                  states(player_entity) in ["paused"] and (((state_attr(player_entity,
+                  ''volume_level'') | float(-1)) - (native_fade_start | float)) |
+                  abs < 0.011)) }}'
+              then:
+              - stop: Native initial volume not confirmed; resume cancelled
+            - alias: 'Native: resume radio'
+              action: media_player.media_play
+              target:
+                entity_id: '{{ player_entity }}'
+            - alias: 'Native: confirm playback and initial volume'
+              wait_template: '{{ (is_state(primary_player, ''idle'') and state_attr(player_entity,
+                ''source'') == original_source and state_attr(player_entity, ''media_title'')
+                == original_title and state_attr(player_entity, ''media_artist'')
+                == original_artist and state_attr(player_entity, ''media_content_id'')
+                == original_content_id and state_attr(player_entity, ''is_volume_muted'')
+                == false) and is_state(player_entity, ''playing'') and (((state_attr(player_entity,
+                ''volume_level'') | float(-1)) - (native_fade_start | float)) | abs
+                < 0.011) }}'
+              timeout:
+                seconds: 3
+              continue_on_timeout: true
+            - if:
+              - condition: template
+                value_template: '{{ not wait.completed or not ((is_state(primary_player,
+                  ''idle'') and state_attr(player_entity, ''source'') == original_source
+                  and state_attr(player_entity, ''media_title'') == original_title
+                  and state_attr(player_entity, ''media_artist'') == original_artist
+                  and state_attr(player_entity, ''media_content_id'') == original_content_id
+                  and state_attr(player_entity, ''is_volume_muted'') == false) and
+                  states(player_entity) in ["playing"] and (((state_attr(player_entity,
+                  ''volume_level'') | float(-1)) - (native_fade_start | float)) |
+                  abs < 0.011)) }}'
+              then:
+              - stop: Native resume not confirmed; fade cancelled
+            - delay:
+                milliseconds: !input fade_step_ms
+            - if:
+              - condition: template
+                value_template: '{{ not ((is_state(primary_player, ''idle'') and state_attr(player_entity,
+                  ''source'') == original_source and state_attr(player_entity, ''media_title'')
+                  == original_title and state_attr(player_entity, ''media_artist'')
+                  == original_artist and state_attr(player_entity, ''media_content_id'')
+                  == original_content_id and state_attr(player_entity, ''is_volume_muted'')
+                  == false) and states(player_entity) in ["playing"] and (((state_attr(player_entity,
+                  ''volume_level'') | float(-1)) - (native_fade_start | float)) |
+                  abs < 0.011)) }}'
+              then:
+              - stop: Native source or volume changed; fade cancelled
+            - alias: 'Native fade 1/2: 80% of original'
+              action: media_player.volume_set
+              target:
+                entity_id: '{{ player_entity }}'
+              data:
+                volume_level: '{{ native_fade_mid }}'
+            - alias: 'Native: confirm first fade step'
+              wait_template: '{{ (is_state(primary_player, ''idle'') and state_attr(player_entity,
+                ''source'') == original_source and state_attr(player_entity, ''media_title'')
+                == original_title and state_attr(player_entity, ''media_artist'')
+                == original_artist and state_attr(player_entity, ''media_content_id'')
+                == original_content_id and state_attr(player_entity, ''is_volume_muted'')
+                == false) and states(player_entity) in ["playing"] and (((state_attr(player_entity,
+                ''volume_level'') | float(-1)) - (native_fade_mid | float)) | abs
+                < 0.011) }}'
+              timeout:
+                seconds: 3
+              continue_on_timeout: true
+            - if:
+              - condition: template
+                value_template: '{{ not wait.completed or not ((is_state(primary_player,
+                  ''idle'') and state_attr(player_entity, ''source'') == original_source
+                  and state_attr(player_entity, ''media_title'') == original_title
+                  and state_attr(player_entity, ''media_artist'') == original_artist
+                  and state_attr(player_entity, ''media_content_id'') == original_content_id
+                  and state_attr(player_entity, ''is_volume_muted'') == false) and
+                  states(player_entity) in ["playing"] and (((state_attr(player_entity,
+                  ''volume_level'') | float(-1)) - (native_fade_mid | float)) | abs
+                  < 0.011)) }}'
+              then:
+              - stop: Native first fade step not confirmed; fade cancelled
+            - delay:
+                milliseconds: !input fade_step_ms
+            - if:
+              - condition: template
+                value_template: '{{ not ((is_state(primary_player, ''idle'') and state_attr(player_entity,
+                  ''source'') == original_source and state_attr(player_entity, ''media_title'')
+                  == original_title and state_attr(player_entity, ''media_artist'')
+                  == original_artist and state_attr(player_entity, ''media_content_id'')
+                  == original_content_id and state_attr(player_entity, ''is_volume_muted'')
+                  == false) and states(player_entity) in ["playing"] and (((state_attr(player_entity,
+                  ''volume_level'') | float(-1)) - (native_fade_mid | float)) | abs
+                  < 0.011)) }}'
+              then:
+              - stop: Native source or volume changed; fade cancelled
+            - alias: 'Native fade 2/2: restore original volume'
+              action: media_player.volume_set
+              target:
+                entity_id: '{{ player_entity }}'
+              data:
+                volume_level: '{{ original_volume }}'
+            - alias: 'Native: confirm final volume'
+              wait_template: '{{ (is_state(primary_player, ''idle'') and state_attr(player_entity,
+                ''source'') == original_source and state_attr(player_entity, ''media_title'')
+                == original_title and state_attr(player_entity, ''media_artist'')
+                == original_artist and state_attr(player_entity, ''media_content_id'')
+                == original_content_id and state_attr(player_entity, ''is_volume_muted'')
+                == false) and states(player_entity) in ["playing"] and (((state_attr(player_entity,
+                ''volume_level'') | float(-1)) - (original_volume | float)) | abs
+                < 0.011) }}'
+              timeout:
+                seconds: 3
+              continue_on_timeout: true
+            - if:
+              - condition: template
+                value_template: '{{ not wait.completed or not ((is_state(primary_player,
+                  ''idle'') and state_attr(player_entity, ''source'') == original_source
+                  and state_attr(player_entity, ''media_title'') == original_title
+                  and state_attr(player_entity, ''media_artist'') == original_artist
+                  and state_attr(player_entity, ''media_content_id'') == original_content_id
+                  and state_attr(player_entity, ''is_volume_muted'') == false) and
+                  states(player_entity) in ["playing"] and (((state_attr(player_entity,
+                  ''volume_level'') | float(-1)) - (original_volume | float)) | abs
+                  < 0.011)) }}'
+              then:
+              - stop: Native final volume not confirmed
+            else:
+            - alias: Set low music volume after TTS
+              action: media_player.volume_set
+              target:
+                entity_id: '{{ player_entity }}'
+              data:
+                volume_level: '{{ (original_volume * 0.50) | round(3) }}'
+            - action: media_player.media_play
+              target:
+                entity_id: '{{ player_entity }}'
+              continue_on_error: true
+            - alias: Wait for playback before the low-volume hold
+              wait_template: '{{ is_state(player_entity, ''playing'') or state_attr(player_entity,''source'')
+                != original_source }}'
+              timeout:
+                milliseconds: '{{ (spotify_wait_ms if original_source == ''Spotify
+                  Connect'' else primary_wait_ms) | int }}'
+              continue_on_timeout: true
+            - if:
+              - condition: template
+                value_template: '{{ state_attr(player_entity, ''source'') == original_source
+                  }}'
+              - condition: template
+                value_template: '{{ ((state_attr(player_entity,''volume_level'') |
+                  float(-1)) - (original_volume * 0.50)) | abs < 0.025 }}'
+              - condition: template
+                value_template: '{{ states(player_entity) in ["playing","paused","idle","buffering"]
+                  and (not using_fallback or is_state(primary_player, ''idle'')) }}'
+              - condition: template
+                value_template: '{{ not using_fallback or (is_state(primary_player,
+                  ''idle'') and state_attr(player_entity, ''source'') == original_source
+                  and state_attr(player_entity, ''media_title'') == original_title
+                  and state_attr(player_entity, ''media_artist'') == original_artist
+                  and state_attr(player_entity, ''media_content_id'') == original_content_id)
+                  }}'
+              then:
+              - alias: Ramp window reached
+                variables:
+                  fade_started: true
+              else:
+              - stop: Source or volume changed; fade cancelled
+            - alias: Hold reduced volume only outside Spotify Connect
+              if:
+              - condition: template
+                value_template: '{{ original_source != ''Spotify Connect'' }}'
+              then:
+              - delay:
+                  milliseconds: !input resume_stabilization_ms
+            - if:
+              - condition: template
+                value_template: '{{ state_attr(player_entity, ''source'') == original_source
+                  }}'
+              - condition: template
+                value_template: '{{ ((state_attr(player_entity,''volume_level'') |
+                  float(-1)) - (original_volume * 0.50)) | abs < 0.025 }}'
+              - condition: template
+                value_template: '{{ states(player_entity) == "playing" and (not using_fallback
+                  or is_state(primary_player, ''idle'')) }}'
+              - condition: template
+                value_template: '{{ not using_fallback or (is_state(primary_player,
+                  ''idle'') and state_attr(player_entity, ''source'') == original_source
+                  and state_attr(player_entity, ''media_title'') == original_title
+                  and state_attr(player_entity, ''media_artist'') == original_artist
+                  and state_attr(player_entity, ''media_content_id'') == original_content_id)
+                  }}'
+              then:
+              - action: media_player.volume_set
+                target:
+                  entity_id: '{{ player_entity }}'
+                data:
+                  volume_level: '{{ (original_volume * 0.666667) | round(3) }}'
+              else:
+              - stop: Playback, source or volume changed. Fade cancelled
+            - delay:
+                milliseconds: !input fade_step_ms
+            - if:
+              - condition: template
+                value_template: '{{ state_attr(player_entity, ''source'') == original_source
+                  }}'
+              - condition: template
+                value_template: '{{ ((state_attr(player_entity,''volume_level'') |
+                  float(-1)) - (original_volume * 0.666667)) | abs < 0.025 }}'
+              - condition: template
+                value_template: '{{ states(player_entity) == "playing" and (not using_fallback
+                  or is_state(primary_player, ''idle'')) }}'
+              - condition: template
+                value_template: '{{ not using_fallback or (is_state(primary_player,
+                  ''idle'') and state_attr(player_entity, ''source'') == original_source
+                  and state_attr(player_entity, ''media_title'') == original_title
+                  and state_attr(player_entity, ''media_artist'') == original_artist
+                  and state_attr(player_entity, ''media_content_id'') == original_content_id)
+                  }}'
+              then:
+              - action: media_player.volume_set
+                target:
+                  entity_id: '{{ player_entity }}'
+                data:
+                  volume_level: '{{ (original_volume * 0.833333) | round(3) }}'
+              else:
+              - stop: Playback, source or volume changed. Fade cancelled
+            - delay:
+                milliseconds: !input fade_step_ms
+            - if:
+              - condition: template
+                value_template: '{{ state_attr(player_entity, ''source'') == original_source
+                  }}'
+              - condition: template
+                value_template: '{{ ((state_attr(player_entity,''volume_level'') |
+                  float(-1)) - (original_volume * 0.833333)) | abs < 0.025 }}'
+              - condition: template
+                value_template: '{{ states(player_entity) == "playing" and (not using_fallback
+                  or is_state(primary_player, ''idle'')) }}'
+              - condition: template
+                value_template: '{{ not using_fallback or (is_state(primary_player,
+                  ''idle'') and state_attr(player_entity, ''source'') == original_source
+                  and state_attr(player_entity, ''media_title'') == original_title
+                  and state_attr(player_entity, ''media_artist'') == original_artist
+                  and state_attr(player_entity, ''media_content_id'') == original_content_id)
+                  }}'
+              then:
+              - action: media_player.volume_set
+                target:
+                  entity_id: '{{ player_entity }}'
+                data:
+                  volume_level: '{{ (original_volume * 1) | round(3) }}'
+              else:
+              - stop: Playback, source or volume changed. Fade cancelled
+          else:
+          - if:
+            - condition: template
+              value_template: '{{ announcement_volume_owned }}'
+            - condition: template
+              value_template: '{{ ((state_attr(player_entity,''volume_level'') | float(-1))
+                - (announcement_volume | float)) | abs < 0.025 }}'
+            then:
+            - action: media_player.volume_set
+              target:
+                entity_id: '{{ player_entity }}'
+              data:
+                volume_level: '{{ original_volume }}'
+          - action: media_player.media_play
+            target:
+              entity_id: '{{ player_entity }}'
+        else:
+        - alias: Recover suspected stale playing state after TTS
+          if:
+          - condition: template
+            value_template: '{{ wait.completed }}'
+          - condition: template
+            value_template: '{% set p = states[player_entity] %}{{ spotify_recovery_enabled
+              and original_source == ''Spotify Connect'' and pause_snapshot.state
+              == ''paused'' and original_title is string and original_title | length
+              > 0 and p.state == ''playing'' and p.attributes.get(''source'') == original_source
+              and p.attributes.get(''media_title'') == original_title and p.attributes.get(''media_artist'')
+              == original_artist and p.attributes.get(''media_content_id'') == original_content_id
+              and pause_snapshot.position is number and pause_snapshot.position_updated_at
+              > 0 and p.attributes.get(''media_position'') == pause_snapshot.position
+              and as_timestamp(p.attributes.get(''media_position_updated_at''), 0)
+              == pause_snapshot.position_updated_at and 0 <= as_timestamp(p.last_changed,
+              0) - pause_snapshot.changed_at <= 1.0 }}'
+          then:
+          - if:
+            - condition: template
+              value_template: '{{ announcement_volume_owned }}'
+            - condition: template
+              value_template: '{{ ((state_attr(player_entity,''volume_level'') | float(-1))
+                - (announcement_volume | float)) | abs < 0.025 }}'
+            then:
+            - action: media_player.volume_set
+              target:
+                entity_id: '{{ player_entity }}'
+              data:
+                volume_level: '{{ original_volume }}'
+          - alias: Recheck stale fingerprint immediately before recovery
+            condition: template
+            value_template: '{% set p = states[player_entity] %}{{ spotify_recovery_enabled
+              and original_source == ''Spotify Connect'' and pause_snapshot.state
+              == ''paused'' and original_title is string and original_title | length
+              > 0 and p.state == ''playing'' and p.attributes.get(''source'') == original_source
+              and p.attributes.get(''media_title'') == original_title and p.attributes.get(''media_artist'')
+              == original_artist and p.attributes.get(''media_content_id'') == original_content_id
+              and pause_snapshot.position is number and pause_snapshot.position_updated_at
+              > 0 and p.attributes.get(''media_position'') == pause_snapshot.position
+              and as_timestamp(p.attributes.get(''media_position_updated_at''), 0)
+              == pause_snapshot.position_updated_at and 0 <= as_timestamp(p.last_changed,
+              0) - pause_snapshot.changed_at <= 1.0 }}'
+          - alias: Recover stale Spotify playback by reselecting the original source
+            action: media_player.select_source
+            target:
+              entity_id: '{{ player_entity }}'
+            data:
+              source: '{{ original_source }}'
+  - alias: Optional native wake sound management
+    sequence:
+    - if:
+      - condition: template
+        value_template: '{{ manage_native_wake }}'
+      then:
+      - alias: Allow native wake chime; mute earlier when processing begins
+        wait_template: '{{ not is_state(satellite_entity, ''listening'') or state_attr(tts_status_entity,
+          ''pipeline_state'') in [''processing'', ''responding'', ''error''] }}'
+        timeout:
+          milliseconds: !input native_wake_mute_delay_ms
+        continue_on_timeout: true
+      - alias: Mute local satellite speaker
+        action: media_player.volume_mute
+        target:
+          entity_id: '{{ native_wake_player }}'
+        data:
+          is_volume_muted: true
+      - alias: Wait for satellite and external TTS completion
+        wait_template: '{{ is_state(satellite_entity, ''idle'') and state_attr(tts_status_entity,
+          ''pipeline_state'') in [''idle'', ''error''] }}'
+        timeout:
+          seconds: !input tts_timeout
+        continue_on_timeout: false
+      - alias: Restore configured wake sound volume
+        action: media_player.volume_set
+        target:
+          entity_id: '{{ native_wake_player }}'
+        data:
+          volume_level: '{{ (native_wake_volume_pct | float(70)) / 100 }}'
+      - alias: Rearm native wake sound
+        action: media_player.volume_mute
+        target:
+          entity_id: '{{ native_wake_player }}'
+        data:
+          is_volume_muted: false
+mode: single
+max_exceeded: silent
+trace:
+  stored_traces: 15
